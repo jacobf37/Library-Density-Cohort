@@ -25,6 +25,13 @@ namespace Landis.Library.DensityCohorts
         public static ISiteVar<double> fineFuels;
         public static ISiteVar<ISiteSnagCohorts> SnagCohorts { get; private set; }
 
+        //----Fuel SiteVars--------------------------------------------------------------
+        public static ISiteVar<double> litterPool;
+        public static ISiteVar<double> fwdPool;
+        public static ISiteVar<double> cwd1Pool;
+        public static ISiteVar<double> cwd2Pool;
+        public static ISiteVar<double> cwd3Pool;
+
         public static void Initialize()
         {
             siteRD = EcoregionData.ModelCore.Landscape.NewSiteVar<float>();
@@ -33,7 +40,13 @@ namespace Landis.Library.DensityCohorts
             EcoregionData.ModelCore.RegisterSiteVar(siteRD, "Succession.SiteRd");
             EcoregionData.ModelCore.RegisterSiteVar(fineFuels, "Succession.FineFuels");
 
-            
+            //----Initialize fuel site variables------------------------------------------------
+            EcoregionData.ModelCore.RegisterSiteVar(litterPool, "Succession.Litter_Pool");
+            EcoregionData.ModelCore.RegisterSiteVar(fwdPool, "Succession.FWD_Pool");
+            EcoregionData.ModelCore.RegisterSiteVar(cwd1Pool, "Succession.CWD1_Pool");
+            EcoregionData.ModelCore.RegisterSiteVar(cwd2Pool, "Succession.CWD2_Pool");
+            EcoregionData.ModelCore.RegisterSiteVar(cwd3Pool, "Succession.CWD3_Pool");
+
         }
 
         public static void InitializeSnags()
@@ -136,7 +149,67 @@ namespace Landis.Library.DensityCohorts
                 fineFuels = value;
             }
         }
-        //---------------------------------------------------------------------
+        //----Fuel Site Vars-----------------------------------------------------------------
+
+        public static ISiteVar<double> LitterFuels
+        {
+            get
+            {
+                return litterPool;
+            }
+            set
+            {
+                litterPool = value;
+            }
+        }
+
+        public static ISiteVar<double> FWDFuels
+        {
+            get
+            {
+                return fwdPool;
+            }
+            set
+            {
+                fwdPool = value;
+            }
+        }
+
+        public static ISiteVar<double> CWD1Fuels
+        {
+            get
+            {
+                return cwd1Pool;
+            }
+            set
+            {
+                cwd1Pool = value;
+            }
+        }
+
+          public static ISiteVar<double> CWD2Fuels
+        {
+            get
+            {
+                return cwd2Pool;
+            }
+            set
+            {
+                cwd2Pool = value;
+            }
+        }
+
+        public static ISiteVar<double> CWD3Fuels
+        {
+            get
+            {
+                return cwd3Pool;
+            }
+            set
+            {
+                cwd3Pool = value;
+            }
+        }
 
 
         //---------------------------------------------------------------------
