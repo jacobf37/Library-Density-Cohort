@@ -122,7 +122,7 @@ namespace Landis.Library.DensityCohorts
 
                         if (DeadTreeInt >= cohort.Treenumber)
                         {
-                            SiteVars.SnagCohorts[siteCohorts.Site].AddNewCohort(SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SnagType, 0, SnagDiameter(cohort.Diameter), cohort.Treenumber);
+                            DeadBiomass.TreesDied(siteCohorts.Site, cohort, cohort.Treenumber);
                             siteCohorts.RemoveCohort((Cohort)cohort, null);
                             
 
@@ -130,7 +130,7 @@ namespace Landis.Library.DensityCohorts
                         else if (DeadTreeInt > 0)
                         {
                             cohort.ChangeTreenumber(-DeadTreeInt);
-                            SiteVars.SnagCohorts[siteCohorts.Site].AddNewCohort(SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SnagType, 0, SnagDiameter(cohort.Diameter), DeadTreeInt);
+                            DeadBiomass.TreesDied(siteCohorts.Site, cohort, DeadTreeInt);
 
                         }
 
@@ -184,14 +184,14 @@ namespace Landis.Library.DensityCohorts
 
                             if (DeadTreeInt >= cohort.Treenumber)
                             {
+                                DeadBiomass.TreesDied(siteCohorts.Site, cohort, cohort.Treenumber);
                                 siteCohorts.RemoveCohort((Cohort)cohort, null);
-                                SiteVars.SnagCohorts[siteCohorts.Site].AddNewCohort(SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SnagType, 0, SnagDiameter(cohort.Diameter), cohort.Treenumber);
 
                             }
                             else if (DeadTreeInt > 0)
                             {
                                 cohort.ChangeTreenumber(-DeadTreeInt);
-                                SiteVars.SnagCohorts[siteCohorts.Site].AddNewCohort(SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SnagType, 0, SnagDiameter(cohort.Diameter), DeadTreeInt);
+                                DeadBiomass.TreesDied(siteCohorts.Site, cohort, DeadTreeInt);
 
                             }
 
@@ -280,13 +280,9 @@ namespace Landis.Library.DensityCohorts
             var sortedDict = from entry in cohortMortality orderby entry.Value descending select entry;
             var sortedMortality = sortedDict.ToDictionary(pair => pair.Key, pair => pair.Value);
             Dictionary<int, Cohort> deathCohorts = new Dictionary<int, Cohort>();
-            Dictionary<int, int[]> newSnagDictionary = new Dictionary<int, int[]>()
-            {
-                {1, new int[]{0,0,0,0 } },
-                {2, new int[]{0,0,0,0 } },
-                {3, new int[]{0,0,0,0 } },
-                {4, new int[]{0,0,0,0 } } 
-            };
+            //  Dead trees per cohort (by index in AllCohorts); they become
+            //  snags and dead biomass once thinning is done.
+            Dictionary<int, int> deadTreesByCohort = new Dictionary<int, int>();
 
 
             double countRD = targetRD;
@@ -312,25 +308,17 @@ namespace Landis.Library.DensityCohorts
 
                         siteCohorts.AllCohorts[item.Key].ChangeTreenumber(-deadTrees);
                         //SiteVars.SnagCohorts[siteCohorts.Site].AddNewCohort(siteCohorts.AllCohorts[item.Key].DensitySpecies.SnagType, 0, siteCohorts.AllCohorts[item.Key].Diameter, deadTrees);
-                        int tempDia = SnagDiameter(siteCohorts.AllCohorts[item.Key].Diameter);
-                        int tempVar = newSnagDictionary[siteCohorts.AllCohorts[item.Key].DensitySpecies.SnagType][tempDia];
-                        newSnagDictionary[siteCohorts.AllCohorts[item.Key].DensitySpecies.SnagType][tempDia] = tempVar + deadTrees;
+                        int deadSoFar;
+                        deadTreesByCohort.TryGetValue(item.Key, out deadSoFar);
+                        deadTreesByCohort[item.Key] = deadSoFar + deadTrees;
                         countRD -= deadRD;
                     }
                 }
             }
 
-            foreach (KeyValuePair<int, int[]> item in newSnagDictionary)
-            {
-                for (int i = 0; i < item.Value.Length; i++)
-                {
-                    if (item.Value[i] > 0)
-                    {
-                        SiteVars.SnagCohorts[siteCohorts.Site].AddNewCohort(item.Key, 0, i, item.Value[i]);
-
-                    }
-                }
-            }
+            //  Before emptied cohorts are removed, so AllCohorts indexes still match.
+            foreach (KeyValuePair<int, int> item in deadTreesByCohort)
+                DeadBiomass.TreesDied(siteCohorts.Site, siteCohorts.AllCohorts[item.Key], item.Value);
 
                 foreach (KeyValuePair<int, Cohort> item in deathCohorts)
             {
@@ -388,26 +376,8 @@ namespace Landis.Library.DensityCohorts
 
         public static int SnagDiameter(float diameter)
         {
-            if (diameter <= 30)
-            {
-                return 0;
-            }
-            else if (diameter > 30 && diameter <= 45)
-            {
-                return 1;
-            }
-            else if (diameter > 45 && diameter <= 60)
-            {
-                return 2;
-            }
-            else if (diameter > 60)
-            {
-                return 3;
-            }
-            else
-            {
-                throw new System.Exception("Error in snag diameter function");
-            }
+            // Diameter classes are defined by the snag cohort library.
+            return Landis.Library.SnagCohorts.SnagCohort.DiameterClass(diameter);
         }
     }
 }

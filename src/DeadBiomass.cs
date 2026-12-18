@@ -1,0 +1,333 @@
+using Landis.Library.SnagCohorts;
+using Landis.SpatialModeling;
+using System;
+using System.Collections.Generic;
+
+namespace Landis.Library.DensityCohorts
+{
+    /// <summary>
+    /// Jenkins et al. (2003) component ratio coefficients for one biomass
+    /// class: ratio = exp(B0 + B1 / dbh), dbh in cm.
+    /// </summary>
+    public struct ComponentRatioCoefficients
+    {
+        public double LeafB0, LeafB1;
+        public double StemWoodB0, StemWoodB1;
+        public double StemBarkB0, StemBarkB1;
+    }
+
+    /// <summary>
+    /// The biomass equation used for the snags of one
+    /// snag species in initial snag communities.
+    /// </summary>
+    public struct SnagSpeciesBiomass
+    {
+        public int BiomassClass;
+    }
+
+    /// <summary>
+    /// Parameters of the dead biomass sub-model.
+    /// </summary>
+    public class DeadBiomassParameters
+    {
+        /// <summary>Dying trees with a smaller DBH (cm) go straight to the dead pools instead of becoming snags.</summary>
+        public double MinimumSnagDBH;
+
+        /// <summary>Lower DBH limits (cm) of CWD1, CWD2 and CWD3; smaller stems go to FWD.</summary>
+        public double[] CWDMinimumDiameters = new double[3];
+
+        /// <summary>First-order decay rates (per year).</summary>
+        public double LitterDecayRate, FWDDecayRate, CWDDecayRate;
+
+        /// <summary>By biomass class.  A class with no entry is non-woody: all its dead biomass is litter.</summary>
+        public Dictionary<int, ComponentRatioCoefficients> ComponentRatios = new Dictionary<int, ComponentRatioCoefficients>();
+
+        /// <summary>By snag species index.</summary>
+        public Dictionary<int, SnagSpeciesBiomass> SnagSpecies = new Dictionary<int, SnagSpeciesBiomass>();
+
+        /// <summary>
+        /// Leaf longevity (years) by tree species index.  Null when not
+        /// given: live trees then drop no litter.
+        /// </summary>
+        public Dictionary<int, double> LeafLongevity;
+    }
+
+    /// <summary>
+    /// The dead biomass sub-model: puts the biomass of dying trees into snags
+    /// and the litter, FWD and CWD pools, moves fallen snag biomass into the
+    /// pools, and decays the pools.  All biomass is g m-2.
+    /// </summary>
+    public static class DeadBiomass
+    {
+        /// <summary>Jenkins component ratios are only fitted for DBH of 2.5 cm and more.</summary>
+        public const double MinimumRatioDBH = 2.5;
+
+        private static DeadBiomassParameters parameters;
+
+        public static bool Enabled
+        {
+            get { return parameters != null; }
+        }
+
+        public static DeadBiomassParameters Parameters
+        {
+            get { return parameters; }
+        }
+
+        //---------------------------------------------------------------------
+
+        public static void Initialize(DeadBiomassParameters deadBiomassParameters)
+        {
+            parameters = deadBiomassParameters;
+            annualLitterfall = null;
+        }
+
+        //---------------------------------------------------------------------
+
+        private static ISiteVar<double> annualLitterfall;
+
+        /// <summary>True when leaf longevities were given, so live trees drop litter.</summary>
+        public static bool LitterfallEnabled
+        {
+            get { return Enabled && parameters.LeafLongevity != null; }
+        }
+
+        /// <summary>
+        /// A site's foliage litterfall rate from live trees (g m-2 yr-1)
+        /// in the last timestep: the mean of the rates before and after
+        /// growth.
+        /// </summary>
+        public static double AnnualLitterfall(ActiveSite site)
+        {
+            return annualLitterfall == null ? 0 : annualLitterfall[site];
+        }
+
+        /// <summary>
+        /// The foliage biomass of a site's live cohorts divided by each
+        /// species' leaf longevity: the litterfall rate (g m-2 yr-1).
+        /// Foliage is the Jenkins leaf ratio of each cohort's aboveground
+        /// biomass; non-woody species are all foliage.
+        /// </summary>
+        public static double LitterfallRate(SiteCohorts siteCohorts)
+        {
+            if (!LitterfallEnabled || siteCohorts == null)
+                return 0;
+
+            double cellArea = Math.Pow(EcoregionData.ModelCore.CellLength, 2);
+            double rate = 0;
+            foreach (Cohort cohort in siteCohorts.AllCohorts)
+            {
+                if (cohort.Treenumber <= 0)
+                    continue;
+                ISpeciesDensity species = SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index];
+                double leafB, stemB, branchB;
+                Partition(species.BiomassClass, cohort.Diameter, cohort.Treenumber, cellArea,
+                          out leafB, out stemB, out branchB);
+                rate += leafB / parameters.LeafLongevity[cohort.Species.Index];
+            }
+            return rate;
+        }
+
+        /// <summary>
+        /// Adds a timestep's litterfall to the litter pool.  The rate goes
+        /// at the mean of rateBefore and rateAfter, falling continuously
+        /// through the timestep, and what falls decays at the litter decay
+        /// rate until the end of the timestep (call after Decay).
+        /// </summary>
+        public static void AddLitterfall(ActiveSite site, double rateBefore, double rateAfter, int years)
+        {
+            if (!LitterfallEnabled || years <= 0)
+                return;
+
+            if (annualLitterfall == null)
+                annualLitterfall = EcoregionData.ModelCore.Landscape.NewSiteVar<double>();
+            double rate = (rateBefore + rateAfter) / 2.0;
+            annualLitterfall[site] = rate;
+
+            double k = parameters.LitterDecayRate;
+            double remaining = k > 0 ? rate * (1.0 - Math.Exp(-k * years)) / k : rate * years;
+            SiteVars.LitterFuels[site] += remaining;
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Splits the aboveground biomass of some trees into foliage, stem
+        /// (wood and bark) and branch/top biomass (g m-2 of the site).
+        /// </summary>
+        /// <returns>False if the biomass class is non-woody (all biomass is foliage).</returns>
+        public static bool Partition(int biomassClass, double dbh, double trees,
+                                     double cellArea,
+                                     out double leafB, out double stemB, out double branchB)
+        {
+            leafB = stemB = branchB = 0;
+            if (trees <= 0 || dbh <= 0)
+                return true;
+
+            //  Jenkins total aboveground biomass: kg per tree.
+            double b0 = SpeciesParameters.biomass_util.GetBiomassData(biomassClass, 1);
+            double b1 = SpeciesParameters.biomass_util.GetBiomassData(biomassClass, 2);
+            double agbKg = Math.Exp(b0 + b1 * Math.Log(dbh));
+            double agb = agbKg * 1000.0 * trees / cellArea;
+
+            ComponentRatioCoefficients r;
+            if (!parameters.ComponentRatios.TryGetValue(biomassClass, out r))
+            {
+                leafB = agb;
+                return false;
+            }
+
+            double d = Math.Max(dbh, MinimumRatioDBH);
+            double leaf = Math.Exp(r.LeafB0 + r.LeafB1 / d);
+            double wood = Math.Exp(r.StemWoodB0 + r.StemWoodB1 / d);
+            double bark = Math.Exp(r.StemBarkB0 + r.StemBarkB1 / d);
+            double sum = leaf + wood + bark;
+            if (sum > 1.0)
+            {
+                leaf /= sum;
+                wood /= sum;
+                bark /= sum;
+                sum = 1.0;
+            }
+
+            leafB = agb * leaf;
+            stemB = agb * (wood + bark);
+            branchB = agb * (1.0 - sum);
+            return true;
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Says which dead wood pools stem and branch biomass go to: branches
+        /// to FWD, the whole stem to the pool for its DBH.
+        /// </summary>
+        public static SnagBiomass WoodyPools(double stemB, double branchB, double dbh)
+        {
+            double[] cwdMin = parameters.CWDMinimumDiameters;
+            SnagBiomass pools = new SnagBiomass(branchB, 0, 0, 0);
+            if (dbh < cwdMin[0])
+                pools.FWD += stemB;
+            else if (dbh < cwdMin[1])
+                pools.CWD1 = stemB;
+            else if (dbh < cwdMin[2])
+                pools.CWD2 = stemB;
+            else
+                pools.CWD3 = stemB;
+            return pools;
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Handles trees of a cohort that die of competition or old age.
+        /// Their foliage biomass goes to litter.  Trees smaller than
+        /// MinimumSnagDBH, and non-woody species, go straight to the pools;
+        /// the rest become snags carrying their stem and branch biomass.
+        /// Without dead biomass parameters, only snags are added, as before.
+        /// </summary>
+        public static void TreesDied(ActiveSite site, ICohort cohort, int deadTrees)
+        {
+            if (deadTrees <= 0)
+                return;
+
+            ISpeciesDensity species = SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index];
+            int diameterClass = SiteDynamics.SnagDiameter(cohort.Diameter);
+
+            if (!Enabled)
+            {
+                SiteVars.SnagCohorts[site].AddNewCohort(species.SnagType, 0, diameterClass, deadTrees);
+                return;
+            }
+
+            double cellArea = Math.Pow(EcoregionData.ModelCore.CellLength, 2);
+            double leafB, stemB, branchB;
+            bool woody = Partition(species.BiomassClass, cohort.Diameter, deadTrees, cellArea,
+                                   out leafB, out stemB, out branchB);
+
+            SiteVars.LitterFuels[site] += leafB;
+            SnagBiomass woodyB = WoodyPools(stemB, branchB, cohort.Diameter);
+
+            if (!woody || cohort.Diameter < parameters.MinimumSnagDBH || species.SnagType < 1)
+                AddToPools(site, woodyB);
+            else
+                SiteVars.SnagCohorts[site].AddNewCohort(species.SnagType, 0, diameterClass, deadTrees, woodyB);
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// The woody biomass (g m-2) of one initial snag of a snag species
+        /// and diameter (cm).  Its foliage is taken to have fallen already.
+        /// </summary>
+        public static SnagBiomass InitialSnagBiomass(ISnagSpecies snagSpecies, double diameter)
+        {
+            if (!Enabled)
+                return SnagBiomass.Zero;
+
+            SnagSpeciesBiomass sb = parameters.SnagSpecies[snagSpecies.Index];
+            double cellArea = Math.Pow(EcoregionData.ModelCore.CellLength, 2);
+            double leafB, stemB, branchB;
+            Partition(sb.BiomassClass, diameter, 1, cellArea, out leafB, out stemB, out branchB);
+            return WoodyPools(stemB, branchB, diameter);
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Adds woody biomass (from fallen snags or small dead trees) to the
+        /// FWD and CWD pools.
+        /// </summary>
+        public static void AddToPools(ActiveSite site, SnagBiomass biomass)
+        {
+            SiteVars.FWDFuels[site] += biomass.FWD;
+            SiteVars.CWD1Fuels[site] += biomass.CWD1;
+            SiteVars.CWD2Fuels[site] += biomass.CWD2;
+            SiteVars.CWD3Fuels[site] += biomass.CWD3;
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>Sets a site's pools (initial dead biomass).</summary>
+        public static void SetPools(ActiveSite site, DeadBiomassPools pools)
+        {
+            SiteVars.LitterFuels[site] = pools.Litter;
+            SiteVars.FWDFuels[site] = pools.FWD;
+            SiteVars.CWD1Fuels[site] = pools.CWD1;
+            SiteVars.CWD2Fuels[site] = pools.CWD2;
+            SiteVars.CWD3Fuels[site] = pools.CWD3;
+        }
+
+        /// <summary>Gets a site's pools.</summary>
+        public static DeadBiomassPools GetPools(ActiveSite site)
+        {
+            return new DeadBiomassPools
+            {
+                Litter = SiteVars.LitterFuels[site],
+                FWD = SiteVars.FWDFuels[site],
+                CWD1 = SiteVars.CWD1Fuels[site],
+                CWD2 = SiteVars.CWD2Fuels[site],
+                CWD3 = SiteVars.CWD3Fuels[site]
+            };
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Decays the litter, FWD and CWD pools for a number of years with
+        /// first-order decay.  Decayed biomass leaves the model.
+        /// </summary>
+        public static void Decay(ActiveSite site, int years)
+        {
+            if (!Enabled || years <= 0)
+                return;
+
+            SiteVars.LitterFuels[site] *= Math.Exp(-parameters.LitterDecayRate * years);
+            SiteVars.FWDFuels[site] *= Math.Exp(-parameters.FWDDecayRate * years);
+            double cwdFactor = Math.Exp(-parameters.CWDDecayRate * years);
+            SiteVars.CWD1Fuels[site] *= cwdFactor;
+            SiteVars.CWD2Fuels[site] *= cwdFactor;
+            SiteVars.CWD3Fuels[site] *= cwdFactor;
+        }
+    }
+}

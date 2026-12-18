@@ -56,6 +56,28 @@ namespace Landis.Library.DensityCohorts
             }
 
         }
+
+        //---------------------------------------------------------------------
+        /// <summary>
+        /// Diameter (cm) from the age-diameter table for an ecoregion and species: the value at the
+        /// cohort's age, or else at the nearest tabulated age below it. Returns 0 when the age is
+        /// below every tabulated age.
+        /// </summary>
+        public static float Lookup(IEcoregion ecoregion, ISpecies species, int age)
+        {
+            Dictionary<int, double> diameters = allData[ecoregion.Name][species.Name].Diameters;
+            double value;
+            if (diameters.TryGetValue(age, out value))
+                return (float)value;
+
+            int nearestAge = -1;
+            foreach (int tableAge in diameters.Keys)
+            {
+                if (tableAge <= age && tableAge > nearestAge)
+                    nearestAge = tableAge;
+            }
+            return nearestAge < 0 ? 0f : (float)diameters[nearestAge];
+        }
     }
 
 }

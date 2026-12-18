@@ -100,32 +100,50 @@ namespace Landis.Library.DensityCohorts.InitialCommunities
                     else
                         speciesLineNumbers[species.Name] = LineNumber;
 
-                    //  Read ages
+                    //  Read cohorts: "age (trees)" or "age (trees, dbh)" with DBH in cm.
+                    //  Cohorts with a DBH keep it as their starting diameter (used with dynamic
+                    //  diameter growth), so the same age may appear more than once with
+                    //  different DBHs. Cohorts without one are binned by age and take the
+                    //  age-diameter table diameter.
                     Dictionary<ushort, uint> ageBio = new Dictionary<ushort, uint>();
+                    List<Tuple<ushort, uint, float>> dbhCohorts = new List<Tuple<ushort, uint, float>>();
                     TextReader.SkipWhitespace(currentLine);
                     while (currentLine.Peek() != -1) {
                         ReadValue(age, currentLine);
                         if (age.Value.Actual == 0)
                             throw new InputValueException(age.Value.String,
                                                           "Ages must be > 0.");
-                        if (ageBio.ContainsKey(age.Value.Actual))
-                            throw new InputValueException(age.Value.String,
-                                                          "The age {0} appears more than once.",
-                                                          age.Value.String);
                         if (age.Value.Actual > species.Longevity)
                             throw new InputValueException(age.Value.String,
                                                           "The age {0} is more than longevity ({1}).",
                                                           age.Value.String, species.Longevity);
-                        //TextReader.SkipWhitespace(currentLine);
 
-                        //Landis.Library.Succession.Model.Core.UI.WriteLine("New read in biomass value.");
-                        biomass = ReadBiomass(currentLine);
+                        float dbh;
+                        biomass = ReadTreesAndDbh(currentLine, out dbh);
                         TextReader.SkipWhitespace(currentLine);
+                        if (dbh > 0)
+                        {
+                            dbhCohorts.Add(Tuple.Create(BinAge(age.Value.Actual), biomass, dbh));
+                            continue;
+                        }
+                        if (ageBio.ContainsKey(age.Value.Actual))
+                            throw new InputValueException(age.Value.String,
+                                                          "The age {0} appears more than once.",
+                                                          age.Value.String);
                         ageBio.Add(age.Value.Actual, biomass);
                     }
-                    if (ageBio.Count == 0)
+                    if (ageBio.Count == 0 && dbhCohorts.Count == 0)
                         //  Try reading age which will throw exception
                         ReadValue(age, currentLine);
+
+                    foreach (Tuple<ushort, uint, float> c in dbhCohorts)
+                    {
+                        if (c.Item2 <= 0)
+                            throw new InputValueException(speciesName.Value.String,
+                                                          "Cohort {0}, age {1} has zero tree number, line {2}",
+                                                          species.Name, c.Item1, LineNumber);
+                        speciesCohortsList.Add(new SpeciesCohorts(species, c.Item1, (int)c.Item2, c.Item3));
+                    }
 
                     ageBio = BinAges(ageBio);
 
@@ -200,6 +218,53 @@ namespace Landis.Library.DensityCohorts.InitialCommunities
 
             return newList; 
         }
+
+        private ushort BinAge(ushort age)
+        {
+            if (successionTimestep <= 0 || age % successionTimestep == 0)
+                return age;
+            return (ushort)(((age / successionTimestep) + 1) * successionTimestep);
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Reads "(trees)" or "(trees, dbh)". DBH is in cm; 0 when not given.
+        /// </summary>
+        public static uint ReadTreesAndDbh(StringReader reader, out float dbh)
+        {
+            dbh = 0;
+            TextReader.SkipWhitespace(reader);
+            int nextChar = reader.Peek();
+            if (nextChar == -1)
+                throw new InputValueException();  // Missing value
+            if (nextChar != '(')
+                throw MakeInputValueException(TextReader.ReadWord(reader),
+                                              "Value does not start with \"(\"");
+            reader.Read();
+            StringBuilder inside = new StringBuilder();
+            int ch;
+            while ((ch = reader.Read()) != -1 && ch != ')')
+                inside.Append((char)ch);
+            if (ch != ')')
+                throw MakeInputValueException("(" + inside, "Missing \")\"");
+
+            string[] parts = inside.ToString().Split(new[] { ',' });
+            if (parts.Length < 1 || parts.Length > 2)
+                throw MakeInputValueException("(" + inside + ")", "Expected (trees) or (trees, dbh)");
+            int trees;
+            if (!Int32.TryParse(parts[0].Trim(), out trees) || trees < 0 || trees > 5000000)
+                throw MakeInputValueException("(" + inside + ")", string.Format("\"{0}\" is not a valid tree number", parts[0].Trim()));
+            if (parts.Length == 2)
+            {
+                if (!float.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Float,
+                                    System.Globalization.CultureInfo.InvariantCulture, out dbh) || dbh <= 0 || dbh > 1000)
+                    throw MakeInputValueException("(" + inside + ")", string.Format("\"{0}\" is not a valid DBH (cm, > 0)", parts[1].Trim()));
+            }
+            return (uint)trees;
+        }
+
+        //---------------------------------------------------------------------
 
         public static InputValue<uint> ReadBiomass(StringReader reader)
         {

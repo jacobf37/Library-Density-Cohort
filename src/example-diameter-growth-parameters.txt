@@ -1,0 +1,35 @@
+LandisData  "Diameter Growth Parameters"
+
+>> Example input file for dynamic diameter growth (Density Succession: DiameterGrowthInputFile).
+>> The model is an FVS-style large-tree equation for ln(DDS), the change in squared inside-bark
+>> DBH over GrowthPeriod years, with the crown ratio terms dropped:
+>>
+>>   ln(DDS) = Intercept + LnDbh*ln(D) + DbhSq*D^2 + BalLnDbh*BAL/ln(D+1) + Bal*BAL
+>>           + LnBA*ln(BA) + BA*BA + RD*RD + RelDbh*(D/Dmax) + LnSI*ln(SI)
+>>           + Elev*EL + ElevSq*EL^2 + Slope*SL + SlopeSq*SL^2
+>>           + SlopeSinAsp*SL*sin(ASP) + SlopeCosAsp*SL*cos(ASP)
+>>
+>> Units are FVS's: D = cohort DBH (in), BAL = basal area in larger cohorts (ft2/ac),
+>> BA = site basal area (ft2/ac), RD = site relative density (Density Succession site RD),
+>> Dmax = largest cohort DBH on the site, SI = site index map value, EL = elevation (100s of ft),
+>> SL = slope as rise/run, ASP = aspect (radians). The maps are read in meters and degrees and
+>> converted. DDS is scaled by Timestep / GrowthPeriod and by Multiplier. Bark ratio is
+>> BarkB0 + BarkB1 / D. Cohorts below MinDia (cm) follow the age-diameter table. MaxDia in the
+>> density species parameters caps DBH. Species not listed keep the age-diameter table.
+>>
+>> THE COEFFICIENTS BELOW ARE ILLUSTRATIVE ONLY. They were chosen to give plausible increments
+>> (about 1.5 in per 10 years for a 10 in red oak), not fitted to data. Refit before use.
+
+GrowthPeriod    10                  >> years
+ElevationMap    elevation.img       >> meters
+SiteIndexMap    site_index.img      >> feet, at the base age of the fitted equation
+
+>> Slope and aspect come from the establishment input file's SlopeMap and AspectMap when
+>> EstablishmentMethod is Climate. Otherwise give them here (degrees), or both terms are 0.
+>> SlopeMap     slope.img
+>> AspectMap    aspect.img
+
+SpeciesCoefficients
+>> Species  Intercept LnDbh  DbhSq    BalLnDbh  Bal  LnBA  BA      RD    RelDbh  LnSI  Elev   ElevSq  Slope  SlopeSq  SlopeSinAsp  SlopeCosAsp  BarkB0  BarkB1  MinDia  Multiplier
+   querrubr -0.230    0.90   -0.0003  -0.006    0    0     -0.002  -0.30  0.50   0.40  -0.010  0       0.10   0        0            -0.10        0.92    0       2.54    1.0
+   pinubank -0.143    0.85   -0.0004  -0.008    0    0     -0.002  -0.40  0.60   0.45  -0.010  0       0.05   0        0            -0.05        0.90    0       2.54    1.0

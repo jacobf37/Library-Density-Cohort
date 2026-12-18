@@ -64,7 +64,7 @@ namespace Landis.Library.DensityCohorts
                 ISpeciesDensity speciesdensity = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index];
                 float bioCoef_1 = SpeciesParameters.biomass_util.GetBiomassData(this.speciesDensity.BiomassClass, 1);
                 float bioCoef_2 = SpeciesParameters.biomass_util.GetBiomassData(this.speciesDensity.BiomassClass, 2);
-                double biomass = Math.Exp(bioCoef_1 + (bioCoef_2 * Math.Log(diameter))) * this.data.Treenumber; // Mg/cell
+                double biomass = Math.Exp(bioCoef_1 + (bioCoef_2 * Math.Log(Diameter))) * this.data.Treenumber; // Mg/cell
                 double biomass_gm2 = biomass * 1000 / (EcoregionData.ModelCore.CellLength * EcoregionData.ModelCore.CellLength);
                 int biomass_gm2_int = Math.Max(System.Convert.ToInt32(biomass_gm2), 1);
                 this.data.Biomass = biomass_gm2_int;
@@ -79,25 +79,12 @@ namespace Landis.Library.DensityCohorts
         {
             get
             {
-                //FIXME - this seems to be working
-                float diameter = 0;
-                
-                Dictionary<int, double> diameters = DiameterInputs.AllData[ecoregion.Name][species.Name].Diameters;
-                if (diameters.ContainsKey(Age))
-                {
-                    diameter = (float)diameters[Age];
-                }
-                else
-                {
-                    for (int i = Age; i > 0; i--)
-                    {
-                        if (diameters.ContainsKey(i))
-                        {
-                            diameter = (float)diameters[i];
-                        }
-                    }
-                }
-                return diameter;
+                //  With dynamic diameter growth on, the cohort's diameter is state that
+                //  DiameterGrowth increments. Cohorts that have none yet (new cohorts)
+                //  fall back to the age-diameter table.
+                if (DiameterGrowth.Enabled && data.Diameter > 0)
+                    return data.Diameter;
+                return DiameterInputs.Lookup(ecoregion, species, Age);
             }
         }
 
@@ -109,25 +96,20 @@ namespace Landis.Library.DensityCohorts
         {
         
                 //FIXME - this seems to be working
-            float diameter = 0;
-            
-            Dictionary<int, double> diameters = DiameterInputs.AllData[ecoregion.Name][species.Name].Diameters;
-            if (diameters.ContainsKey(Age))
-            {
-                diameter = (float)diameters[Age];
-            }
-            else
-            {
-                for (int i = Age; i > 0; i--)
-                {
-                    if (diameters.ContainsKey(i))
-                    {
-                        diameter = (float)diameters[i];
-                    }
-                }
-            }
+            float diameter = DiameterInputs.Lookup(ecoregion, species, Age);
             return diameter;
             
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Sets the cohort's diameter (cm) and recomputes its biomass. Used by DiameterGrowth.
+        /// </summary>
+        public void SetDiameter(float newDiameter)
+        {
+            data.Diameter = newDiameter;
+            data.Biomass = this.Biomass;
         }
 
         //---------------------------------------------------------------------
@@ -212,22 +194,7 @@ namespace Landis.Library.DensityCohorts
 
             if (ecoregion.Active)
             {
-                float diameter = 0;
-                Dictionary<int, double> diameters = DiameterInputs.AllData[ecoregion.Name][species.Name].Diameters;
-                if (diameters.ContainsKey(Age))
-                {
-                    diameter = (float)diameters[Age];
-                }
-                else
-                {
-                    for (int i = Age; i > 0; i--)
-                    {
-                        if (diameters.ContainsKey(i))
-                        {
-                            diameter = (float)diameters[i];
-                        }
-                    }
-                }
+                float diameter = DiameterInputs.Lookup(ecoregion, species, Age);
                 this.data.Diameter = diameter;
                 //FIXME ---- JSF
                 //ISpeciesDensity speciesdensity = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index];
@@ -275,6 +242,7 @@ namespace Landis.Library.DensityCohorts
             this.data.Age = cohort.Age;
             this.data.Treenumber = cohort.Treenumber;
             this.diameter = cohort.Diameter;
+            this.data.Diameter = cohort.Data.Diameter;
             this.data.Biomass = cohort.Biomass;
         }
 
@@ -290,22 +258,7 @@ namespace Landis.Library.DensityCohorts
             this.data.Treenumber = treenumber;
             if (ecoregion.Active)
             {
-                float diameter = 0;
-                Dictionary<int, double> diameters = DiameterInputs.AllData[ecoregion.Name][species.Name].Diameters;
-                if (diameters.ContainsKey(Age))
-                {
-                    diameter = (float)diameters[Age];
-                }
-                else
-                {
-                    for (int i = Age; i > 0; i--)
-                    {
-                        if (diameters.ContainsKey(i))
-                        {
-                            diameter = (float)diameters[i];
-                        }
-                    }
-                }
+                float diameter = DiameterInputs.Lookup(ecoregion, species, Age);
                 this.data.Diameter = diameter;
                 //FIXME ---- JSF
                 //ISpeciesDensity speciesdensity = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index];
@@ -341,22 +294,11 @@ namespace Landis.Library.DensityCohorts
 
             if (ecoregion.Active)
             {
-                float diameter = 0;
-                Dictionary<int, double> diameters = DiameterInputs.AllData[ecoregion.Name][species.Name].Diameters;
-                if (diameters.ContainsKey(Age))
-                {
-                    diameter = (float)diameters[Age];
-                }
-                else
-                {
-                    for (int i = Age; i > 0; i--)
-                    {
-                        if (diameters.ContainsKey(i))
-                        {
-                            diameter = (float)diameters[i];
-                        }
-                    }
-                }
+                //  With dynamic diameter growth the diameter is state, grown by DiameterGrowth;
+                //  only the age-diameter table mode resets it from the new age.
+                float diameter = (DiameterGrowth.Enabled && data.Diameter > 0)
+                    ? data.Diameter
+                    : DiameterInputs.Lookup(ecoregion, species, Age);
                 this.data.Diameter = diameter;
                 //FIXME ---- JSF
                 //ISpeciesDensity speciesdensity = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index];
@@ -402,7 +344,7 @@ namespace Landis.Library.DensityCohorts
         {
             float bioCoef_1 = SpeciesParameters.biomass_util.GetBiomassData(this.speciesDensity.BiomassClass, 1);
             float bioCoef_2 = SpeciesParameters.biomass_util.GetBiomassData(this.speciesDensity.BiomassClass, 2);
-            double biomass = Math.Exp(bioCoef_1 + (bioCoef_2 * Math.Log(diameter))) * this.data.Treenumber; // Mg/cell
+            double biomass = Math.Exp(bioCoef_1 + (bioCoef_2 * Math.Log(Diameter))) * this.data.Treenumber; // Mg/cell
             double biomass_gm2 = biomass * 1000 / (EcoregionData.ModelCore.CellLength * EcoregionData.ModelCore.CellLength);
             int biomass_gm2_int = Math.Max(System.Convert.ToInt32(biomass_gm2), 1);
             this.data.Biomass = biomass_gm2_int;

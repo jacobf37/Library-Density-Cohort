@@ -1,0 +1,300 @@
+//  FVS-style tree mortality for density cohorts.
+//
+//  A port of the Western Sierra (WS) variant's MORTS and VARMRT routines (Stage's
+//  density-related mortality with Keyser's lower and upper SDI limits), using Density
+//  Succession's own terms: the lower limit is the ecoregion's GSO3 and the upper limit its
+//  GSO4, both as fractions of the site's maximum SDI, which comes from the species' MaxSDI
+//  values the same way site RD does.
+//
+//  Each succession step, after diameter growth:
+//   - Below the GSO3 line (at the end-of-step QMD), each cohort loses trees at its species'
+//     background rate, 1 / (1 + exp(B0 + B1 * DBH_in)) per year.
+//   - Above it, trees per acre move along a line in ln(TPA)-ln(QMD) from the GSO3 line
+//     toward the GSO4 line (never above it), as FVS does. The trees to kill are spread over
+//     cohorts by FVS's mortality efficiency: highest for trees low in the stand's basal area
+//     distribution, times the species' VarAdj. Background mortality is not added on top.
+//
+//  FVS keeps the line's slope and intercept across cycles; here they are recomputed each
+//  step from the site's current trees and QMD.
+
+using Landis.Core;
+using Landis.SpatialModeling;
+using System;
+using System.Collections.Generic;
+
+namespace Landis.Library.DensityCohorts
+{
+    /// <summary>
+    /// Mortality coefficients for one species (FVS units: DBH in inches).
+    /// </summary>
+    public class FvsMortalityCoefficients
+    {
+        public double B0;       // background annual rate = 1 / (1 + exp(B0 + B1 * DBH_in))
+        public double B1;
+        public double VarAdj;   // FVS VARADJ: weight in density-related mortality
+    }
+
+    //-------------------------------------------------------------------------
+
+    public static class FvsMortality
+    {
+        private const double CmPerInch = 2.54;
+        private const double SquareMetersPerAcre = 4046.8564224;
+        private const double MinQmdInches = 0.3;     // as FVS
+        private const double MaxTpa = 35000.0;       // as FVS
+
+        private static FvsMortalityCoefficients[] coefficients;   // by species index
+        private static Random random = new Random();
+
+        /// <summary>True when the FVS-style mortality replaces Density Succession's own.</summary>
+        public static bool Enabled { get; private set; }
+
+        public static void Initialize(FvsMortalityCoefficients[] speciesCoefficients, int seed)
+        {
+            coefficients = speciesCoefficients;
+            random = new Random(seed);
+            Enabled = true;
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Quadratic mean diameter (cm) of the site's counted cohorts.
+        /// </summary>
+        public static double SiteQmdCm(SiteCohorts siteCohorts)
+        {
+            double n = 0, sd2 = 0;
+            foreach (Cohort cohort in siteCohorts.AllCohorts)
+            {
+                if (!Counts(cohort))
+                    continue;
+                n += cohort.Treenumber;
+                sd2 += cohort.Treenumber * (double)cohort.Diameter * cohort.Diameter;
+            }
+            return n > 0 ? Math.Sqrt(sd2 / n) : 0.0;
+        }
+
+        private static bool Counts(Cohort cohort)
+        {
+            return SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType != 3
+                && cohort.Treenumber > 0 && cohort.Diameter > 0;
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Kills trees on a site for one succession step.
+        /// </summary>
+        /// <param name="qmd0Cm">The site's QMD (cm) at the start of the step, before growth.</param>
+        /// <param name="years">Length of the step.</param>
+        public static void Apply(SiteCohorts siteCohorts, double qmd0Cm, int years)
+        {
+            if (!Enabled || years <= 0)
+                return;
+            Cohort.SetSiteAccessFunctions(siteCohorts);
+            List<Cohort> cohorts = new List<Cohort>();
+            foreach (Cohort cohort in siteCohorts.AllCohorts)
+                if (Counts(cohort))
+                    cohorts.Add(cohort);
+            if (cohorts.Count == 0)
+                return;
+
+            double cellAcres = EcoregionData.ModelCore.CellLength * EcoregionData.ModelCore.CellLength / SquareMetersPerAcre;
+            int n = cohorts.Count;
+            double[] tpa = new double[n];
+            double[] dIn = new double[n];
+            double t = 0, sd2 = 0, sdi = 0, rdSum = 0;
+            for (int i = 0; i < n; i++)
+            {
+                tpa[i] = cohorts[i].Treenumber / cellAcres;
+                dIn[i] = cohorts[i].Diameter / CmPerInch;
+                t += tpa[i];
+                sd2 += tpa[i] * dIn[i] * dIn[i];
+                double sdiI = tpa[i] * Math.Pow(dIn[i] / 10.0, 1.605);
+                sdi += sdiI;
+                //  MaxSDI is per hectare at a 25.4 cm (10 in) reference diameter
+                rdSum += sdiI * 2.471054 / SpeciesParameters.SpeciesDensity.AllSpecies[cohorts[i].Species.Index].MaxSDI;
+            }
+            if (t < 1.0 || rdSum <= 0)
+                return;
+
+            //  Site maximum SDI (trees/acre at 10 in), weighted by the species present as in site RD
+            double sdiMax = sdi / rdSum;
+            double constant = sdiMax / Math.Pow(10.0, -1.605);
+            double lower = EcoregionData.GSO3[siteCohorts.Ecoregion];
+            double upper = EcoregionData.GSO4[siteCohorts.Ecoregion];
+
+            double d10 = Math.Sqrt(sd2 / t);
+            double d0 = qmd0Cm > 0 ? qmd0Cm / CmPerInch : d10;
+            if (d0 > d10) d0 = d10;
+            if (d0 < MinQmdInches)
+            {
+                d10 = MinQmdInches + d10 - d0;
+                d0 = MinQmdInches;
+            }
+            if (t > MaxTpa) t = MaxTpa;
+
+            double tmd0 = Math.Min(constant * Math.Pow(d0, -1.605), MaxTpa);
+            double tmd10 = Math.Min(constant * Math.Pow(d10, -1.605), MaxTpa);
+            double tUpper0 = tmd0 * upper, tLower0 = tmd0 * lower;
+            double tUpper10 = tmd10 * upper, tLower10 = tmd10 * lower;
+
+            double tn10;
+            if (t > tUpper0)
+                tn10 = tUpper10;
+            else if (t > tLower0)
+                tn10 = Math.Abs(tUpper0 - t) <= 5.0 ? tUpper10 : Math.Min(LineTarget(t, d0, d10, constant, lower, upper, true), tUpper10);
+            else if (t <= tLower10)
+                tn10 = t;
+            else
+                tn10 = Math.Min(LineTarget(t, d0, d10, constant, lower, upper, false), tUpper10);
+            if (tn10 > t) tn10 = t;
+            if (tn10 < 0.1) tn10 = 0;
+
+            double[] deadTpa = new double[n];
+            bool densityPath = t > tLower10 && tn10 < t;
+            if (densityPath)
+            {
+                AllocateDensityMortality(cohorts, tpa, dIn, t - tn10, deadTpa);
+            }
+            else
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    FvsMortalityCoefficients c = coefficients[cohorts[i].Species.Index];
+                    if (c == null)
+                        continue;
+                    double rate = 1.0 / (1.0 + Math.Exp(c.B0 + c.B1 * dIn[i]));
+                    deadTpa[i] = tpa[i] * (1.0 - Math.Pow(1.0 - Math.Min(rate, 1.0), years));
+                }
+            }
+
+            //  Kill whole trees; fractions are kept with probability equal to the fraction
+            for (int i = 0; i < n; i++)
+            {
+                double dead = deadTpa[i] * cellAcres;
+                int deadInt = (int)Math.Floor(dead);
+                if (random.NextDouble() < dead - deadInt)
+                    deadInt++;
+                Cohort cohort = cohorts[i];
+                if (deadInt <= 0)
+                    continue;
+                if (deadInt >= cohort.Treenumber)
+                {
+                    DeadBiomass.TreesDied(siteCohorts.Site, cohort, cohort.Treenumber);
+                    siteCohorts.RemoveCohort(cohort, null);
+                }
+                else
+                {
+                    DeadBiomass.TreesDied(siteCohorts.Site, cohort, deadInt);
+                    cohort.ChangeTreenumber(-deadInt);
+                }
+            }
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// FVS MORTS: the end-of-step trees per acre on the line through the stand's current point
+        /// (or, when the stand is still below the lower line at its start QMD, through the point
+        /// where its trees per acre meet the lower line), toward the upper line.
+        /// </summary>
+        private static double LineTarget(double t, double d0, double d10, double constant,
+                                         double lower, double upper, bool throughCurrentPoint)
+        {
+            double treeIt = t + 0.1 * t;
+            double slope = -1.605, cept = Math.Log(t) + 1.605 * Math.Log(d0);
+            for (int knt = 1; knt <= 100; knt++)
+            {
+                double tem = throughCurrentPoint ? treeIt : t;
+                double d55m = (Math.Log(tem) - Math.Log(lower * constant)) / -1.605;
+                double t55m = Math.Log(tem);
+                double d85m = d55m * 1.25;
+                while (true)
+                {
+                    if (d85m > 5.0) d85m = 5.0;
+                    if (d85m < 0.125) d85m = 0.125;
+                    double t85mTry = Math.Log(constant * Math.Pow(Math.Exp(d85m), -1.605) * upper);
+                    slope = (t85mTry - t55m) / (d85m - d55m);
+                    if (slope > -0.5 && d85m < 5.0)
+                    {
+                        d85m += 0.1;
+                        continue;
+                    }
+                    break;
+                }
+                cept = t55m - slope * d55m;
+                if (!throughCurrentPoint)
+                    break;
+                double diff = t - Math.Exp(cept + slope * Math.Log(d0));
+                if (Math.Abs(diff) <= 5.0)
+                    break;
+                treeIt += 0.5 * diff;
+                if (treeIt <= 0)
+                    treeIt = 1.0;
+            }
+            return Math.Exp(cept + slope * Math.Log(d10));
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// FVS VARMRT: spreads the trees to kill over cohorts. Each pass kills a share of each
+        /// cohort equal to its efficiency, PEFF(BA percentile) * VarAdj * 0.1; the number of
+        /// passes is solved so the total killed matches.
+        /// </summary>
+        private static void AllocateDensityMortality(List<Cohort> cohorts, double[] tpa, double[] dIn,
+                                                     double toKill, double[] deadTpa)
+        {
+            int n = cohorts.Count;
+            double[] ba = new double[n];
+            double totalBa = 0;
+            for (int i = 0; i < n; i++)
+            {
+                ba[i] = tpa[i] * dIn[i] * dIn[i];
+                totalBa += ba[i];
+            }
+            double[] eff = new double[n];
+            double totalTpa = 0;
+            for (int i = 0; i < n; i++)
+            {
+                //  Percentile in the basal area distribution: share of BA in trees no larger than this one
+                double below = 0;
+                for (int j = 0; j < n; j++)
+                    if (dIn[j] <= dIn[i])
+                        below += ba[j];
+                double pct = totalBa > 0 ? 100.0 * below / totalBa : 50.0;
+                double peff = 0.84525 - 0.01074 * pct + 0.0000002 * Math.Pow(pct, 3.0);
+                peff = Math.Min(1.0, Math.Max(0.01, peff));
+                FvsMortalityCoefficients c = coefficients[cohorts[i].Species.Index];
+                double varAdj = c != null ? c.VarAdj : 1.0;
+                eff[i] = Math.Min(1.0, peff * varAdj * 0.1);
+                totalTpa += tpa[i];
+            }
+            if (toKill >= totalTpa)
+            {
+                for (int i = 0; i < n; i++)
+                    deadTpa[i] = tpa[i];
+                return;
+            }
+
+            Func<double, double> killed = passes =>
+            {
+                double sum = 0;
+                for (int i = 0; i < n; i++)
+                    sum += tpa[i] * (1.0 - Math.Pow(1.0 - eff[i], passes));
+                return sum;
+            };
+            double lo = 0, hi = 1;
+            while (killed(hi) < toKill && hi < 1e6)
+                hi *= 2;
+            for (int k = 0; k < 60; k++)
+            {
+                double mid = 0.5 * (lo + hi);
+                if (killed(mid) < toKill) lo = mid; else hi = mid;
+            }
+            for (int i = 0; i < n; i++)
+                deadTpa[i] = tpa[i] * (1.0 - Math.Pow(1.0 - eff[i], hi));
+        }
+    }
+}

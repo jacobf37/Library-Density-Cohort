@@ -45,6 +45,12 @@ namespace Landis.Library.DensityCohorts
             biomassData = new float[num * 2];
         }
 
+        /// <summary>The number of biomass classes (rows of the biomass coefficients file).</summary>
+        public int BiomassNum
+        {
+            get { return biomassNum; }
+        }
+
         public float BiomassThreshold
         {
             get { return biomassThreshold; }

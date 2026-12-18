@@ -40,6 +40,12 @@ namespace Landis.Library.DensityCohorts
             EcoregionData.ModelCore.RegisterSiteVar(siteRD, "Succession.SiteRd");
             EcoregionData.ModelCore.RegisterSiteVar(fineFuels, "Succession.FineFuels");
 
+            litterPool = EcoregionData.ModelCore.Landscape.NewSiteVar<double>();
+            fwdPool = EcoregionData.ModelCore.Landscape.NewSiteVar<double>();
+            cwd1Pool = EcoregionData.ModelCore.Landscape.NewSiteVar<double>();
+            cwd2Pool = EcoregionData.ModelCore.Landscape.NewSiteVar<double>();
+            cwd3Pool = EcoregionData.ModelCore.Landscape.NewSiteVar<double>();
+
             //----Initialize fuel site variables------------------------------------------------
             EcoregionData.ModelCore.RegisterSiteVar(litterPool, "Succession.Litter_Pool");
             EcoregionData.ModelCore.RegisterSiteVar(fwdPool, "Succession.FWD_Pool");

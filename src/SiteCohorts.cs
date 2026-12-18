@@ -243,7 +243,11 @@ namespace Landis.Library.DensityCohorts
                         int cohortIndex = 0;
                         foreach (Landis.Library.DensityCohorts.ICohort cohort in speciesCohorts)
                         {
-                            AddNewCohort(new Cohort(cohort.Species, cohort.Age, cohort.Treenumber, SiteOutputName, (ushort)(StartDate.Year - cohort.Age), Ecoregion));
+                            Cohort newCohort = new Cohort(cohort.Species, cohort.Age, cohort.Treenumber, SiteOutputName, (ushort)(StartDate.Year - cohort.Age), Ecoregion);
+                            //  A starting DBH supplied by the initial community replaces the table diameter
+                            if (cohort.Data.Diameter > 0)
+                                newCohort.SetDiameter(cohort.Data.Diameter);
+                            AddNewCohort(newCohort);
                             //AddNewCohort(new Cohort(SpeciesParameters.SpeciesDensity[cohort.Species], cohort.Age, cohort.Treenumber, SiteOutputName, (ushort)(StartDate.Year - cohort.Age), Ecoregion));
                             //ISpeciesDensity speciespnet = PlugIn.SpeciesDensity[cohort.Species];
 
@@ -288,7 +292,26 @@ namespace Landis.Library.DensityCohorts
 
             SiteSnagCohorts sitesnagcohorts = (SiteSnagCohorts)SiteVars.SnagCohorts[site];
             SiteVars.TotalSiteRD(this);
-            SiteDynamics.siteSuccession(this);
+            double qmd0 = FvsMortality.Enabled ? FvsMortality.SiteQmdCm(this) : 0.0;
+
+            //  Dynamic diameter growth uses start-of-step size and competition, then
+            //  site RD is recomputed so establishment and self-thinning see the new sizes.
+            if (DiameterGrowth.Enabled)
+            {
+                DiameterGrowth.GrowSite(this, Cohorts.SuccessionTimeStep);
+                SiteVars.TotalSiteRD(this);
+            }
+
+            if (FvsMortality.Enabled)
+            {
+                //  FVS-style background and density-related mortality replaces
+                //  NaturalMortality and self-thinning.
+                SiteVars.TotalSiteFineFuels(this);
+                FvsMortality.Apply(this, qmd0, Cohorts.SuccessionTimeStep);
+                SiteVars.TotalSiteRD(this);
+            }
+            else
+                SiteDynamics.siteSuccession(this);
             
             if (isSuccessionTimestep && Landis.Library.DensityCohorts.Cohorts.SuccessionTimeStep > 1)
                 foreach (SpeciesCohorts speciesCohorts in this)
@@ -816,6 +839,13 @@ namespace Landis.Library.DensityCohorts
             for (int c = 1; c < cohorts.Count; c++)
             {
                 spc.AddNewCohort(cohorts[c].Age, cohorts[c].Treenumber, this.Ecoregion);
+            }
+
+            //  Pass grown diameters to the copies that other extensions see
+            if (DiameterGrowth.Enabled)
+            {
+                for (int c = 0; c < cohorts.Count; c++)
+                    spc.SetDiameter(c, cohorts[c].Data.Diameter);
             }
 
             spc.UpdateDiameterAndBiomass(this.Ecoregion);
