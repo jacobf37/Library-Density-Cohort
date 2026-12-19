@@ -36,7 +36,7 @@ namespace Landis.Library.DensityCohorts
         public IEcoregion Ecoregion;
 
         static float[] AET = new float[12]; // mm/mo
-        private static IDictionary<uint, SiteCohorts> initialSites;
+        private static IDictionary<ulong, SiteCohorts> initialSites;
 
         private static byte Timestep;
         //private static int CohortBinSize;
@@ -170,7 +170,7 @@ namespace Landis.Library.DensityCohorts
 
         public static void Initialize()
         {
-            initialSites = new Dictionary<uint, SiteCohorts>();
+            initialSites = new Dictionary<ulong, SiteCohorts>();
             Timestep = Convert.ToByte(Cohorts.SuccessionTimeStep);
             /*Parameter<string> CohortBinSizeParm = null;
             if (PlugIn.TryGetParameter(Names.CohortBinSize, out CohortBinSizeParm))
@@ -201,7 +201,7 @@ namespace Landis.Library.DensityCohorts
             CohortsKilledByWind = new List<int>(new int[EcoregionData.ModelCore.Species.Count()]);
             CohortsKilledByOther = new List<int>(new int[EcoregionData.ModelCore.Species.Count()]);
 
-            uint key = ComputeKey((ushort)initialCommunity.MapCode, EcoregionData.ModelCore.Ecoregion[site].MapCode);
+            ulong key = ComputeKey(initialCommunity.MapCode, EcoregionData.ModelCore.Ecoregion[site].MapCode);
 
             if (initialSites.ContainsKey(key) && SiteOutputName == null)
             {
@@ -244,8 +244,9 @@ namespace Landis.Library.DensityCohorts
                         foreach (Landis.Library.DensityCohorts.ICohort cohort in speciesCohorts)
                         {
                             Cohort newCohort = new Cohort(cohort.Species, cohort.Age, cohort.Treenumber, SiteOutputName, (ushort)(StartDate.Year - cohort.Age), Ecoregion);
-                            //  A starting DBH supplied by the initial community replaces the table diameter
-                            if (cohort.Data.Diameter > 0)
+                            //  A starting DBH supplied by the initial community replaces the table diameter.
+                            //  In age-diameter table mode the table sets every diameter, as before.
+                            if (DiameterGrowth.Enabled && cohort.Data.Diameter > 0)
                                 newCohort.SetDiameter(cohort.Data.Diameter);
                             AddNewCohort(newCohort);
                             //AddNewCohort(new Cohort(SpeciesParameters.SpeciesDensity[cohort.Species], cohort.Age, cohort.Treenumber, SiteOutputName, (ushort)(StartDate.Year - cohort.Age), Ecoregion));
@@ -257,9 +258,10 @@ namespace Landis.Library.DensityCohorts
                             //coData.Biomass = cohort.Biomass;
                             cohortIndex++;
                         }
-                        // BRM - Add function to update biomass values ??
-                        SpeciesCohorts spCo = (SpeciesCohorts)speciesCohorts;
-                        spCo.UpdateDiameterAndBiomass(Ecoregion);
+                        //  The initial community's cohorts are shared by every site that uses it, so
+                        //  they are not updated here: writing this ecoregion's table diameters into
+                        //  them leaked into sites in other ecoregions. The site's own cohorts already
+                        //  have their diameter and biomass from the Cohort constructor.
                     }
 
                 }
@@ -313,9 +315,8 @@ namespace Landis.Library.DensityCohorts
             else
                 SiteDynamics.siteSuccession(this);
             
-            if (isSuccessionTimestep && Landis.Library.DensityCohorts.Cohorts.SuccessionTimeStep > 1)
-                foreach (SpeciesCohorts speciesCohorts in this)
-                    speciesCohorts.CombineYoungCohorts();
+            //  Young cohorts are merged as they are added (AddNewCohort). CombineYoungCohorts used
+            //  to be called here on the enumerator's copies, which changed nothing.
 
 
             foreach (Cohort cohort in this.AllCohorts)
@@ -401,6 +402,8 @@ namespace Landis.Library.DensityCohorts
         {
             get
             {
+                if (cohorts.Count == 0)
+                    return 0;
                 return (int) cohorts.Values.Average(o => o.Average(x=>x.Age));
             }
         }
@@ -425,17 +428,30 @@ namespace Landis.Library.DensityCohorts
         {
             get
             {
-                double basal = cohorts.Values.Sum(o => o.Sum(x => x.Diameter * x.Diameter * 0.00007854 / Math.Pow(EcoregionData.ModelCore.CellLength, 2) / 10000));
-                double tph = cohorts.Values.Sum(o => o.Sum(x => x.Treenumber / Math.Pow(EcoregionData.ModelCore.CellLength, 2) / 10000));
-                return Math.Sqrt((basal / tph) / 0.00007854);
+                //  Quadratic mean diameter (cm): sqrt(sum(N * D^2) / sum(N)). The D^2 sum used to
+                //  leave out the tree counts.
+                double sumD2 = 0, trees = 0;
+                foreach (List<Cohort> speciesCohorts in cohorts.Values)
+                {
+                    foreach (Cohort cohort in speciesCohorts)
+                    {
+                        double d = cohort.Diameter;
+                        sumD2 += cohort.Treenumber * d * d;
+                        trees += cohort.Treenumber;
+                    }
+                }
+                return trees > 0 ? Math.Sqrt(sumD2 / trees) : 0.0;
             }
         }
 
 
-        public static uint ComputeKey(uint a, ushort b)
+        /// <summary>
+        /// Cache key for an initial community in an ecoregion. The full 32-bit map code is kept:
+        /// casting it to ushort made codes above 65535 collide with lower ones.
+        /// </summary>
+        public static ulong ComputeKey(uint mapCode, ushort ecoregionMapCode)
         {
-            uint value = (uint)((a << 16) | b);
-            return value;
+            return ((ulong)mapCode << 16) | ecoregionMapCode;
         }
 
         public List<Cohort> AllCohorts
@@ -457,8 +473,6 @@ namespace Landis.Library.DensityCohorts
 
             List<Cohort> ToRemove = new List<Cohort>();
 
-            double baCheck = 0;
-
             foreach (List<Cohort> species_cohort in cohorts.Values)
             {
                 //Landis.Library.DensityCohorts.SpeciesCohorts species_cohorts = GetSpeciesCohort(cohorts[species_cohort[0].Species]);
@@ -469,7 +483,6 @@ namespace Landis.Library.DensityCohorts
                     //Landis.Library.BiomassCohorts.ICohort biocohort = (Library.BiomassCohorts.ICohort) cohort;
                     //int _reduction = disturbance.ReduceOrKillMarkedCohort(biocohort);
                     // Disturbances return reduction in aboveground biomass
-                    baCheck += cohort.ComputeCohortBasalArea(cohort);
                     int _reduction = disturbance.ReduceOrKillMarkedCohort(cohort);
                     //double reductionProp = _reduction / cohort.Biomass;
                     // JSF - This works with removal from Landuse extension
@@ -498,20 +511,9 @@ namespace Landis.Library.DensityCohorts
             foreach (Cohort cohort in ToRemove)
             {
                 RemoveCohort(cohort, disturbance.Type);
-                baCheck = cohort.ComputeCohortBasalArea(cohort);
             }
 
-            baCheck = 0;
-            foreach (List<Cohort> species_cohort in cohorts.Values)
-            {
-                //Landis.Library.DensityCohorts.SpeciesCohorts species_cohorts = GetSpeciesCohort(cohorts[species_cohort[0].Species]);
-                foreach (ICohort cohort in (IEnumerable<ICohort>)species_cohort)
-                //for (int c =0;c< species_cohort.Count(); c++)
-                {
-                    baCheck += cohort.ComputeCohortBasalArea(cohort);
-                }
-            }
-                    return reduction.Sum();
+            return reduction.Sum();
         }
 
         public int ReduceOrKillBiomassCohorts(IDisturbance disturbance)
@@ -530,8 +532,6 @@ namespace Landis.Library.DensityCohorts
                     //Landis.Library.BiomassCohorts.ICohort biocohort = (Library.BiomassCohorts.ICohort) cohort;
                     //int _reduction = disturbance.ReduceOrKillMarkedCohort(biocohort);
                     // Disturbances return reduction in aboveground biomass
-                    int tmp_cohortBiomass = cohort.Biomass;
-                    int tmp_cohortDataBiomass = cohort.Data.Biomass;
                     int _reduction = disturbance.ReduceOrKillMarkedCohort(cohort);
 
                     double reductionProp = (double)_reduction / Math.Max((double)cohort.Biomass, 1);
@@ -632,10 +632,11 @@ namespace Landis.Library.DensityCohorts
         {
             get
             {
-                ISpeciesDensity speciespnet = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index];
-                if (cohorts.ContainsKey(speciespnet))
+                //  Cohorts are keyed by the core ISpecies. Looking up the SpeciesDensity wrapper
+                //  (a different object) never matched, so this always returned null.
+                if (cohorts.ContainsKey(species))
                 {
-                    return (Landis.Library.AgeOnlyCohorts.ISpeciesCohorts)GetSpeciesCohort(cohorts[speciespnet]);
+                    return (Landis.Library.AgeOnlyCohorts.ISpeciesCohorts)GetSpeciesCohort(cohorts[species]);
                 }
                 return null;
             }
@@ -644,10 +645,9 @@ namespace Landis.Library.DensityCohorts
         {
             get
             {
-                ISpeciesDensity speciespnet = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index];
-                if (cohorts.ContainsKey(speciespnet))
+                if (cohorts.ContainsKey(species))
                 {
-                    return (Landis.Library.BiomassCohorts.ISpeciesCohorts)GetSpeciesCohort(cohorts[speciespnet]);
+                    return (Landis.Library.BiomassCohorts.ISpeciesCohorts)GetSpeciesCohort(cohorts[species]);
                 }
                 return null;
             }
@@ -763,12 +763,11 @@ namespace Landis.Library.DensityCohorts
 
         public void RemoveCohort(Cohort cohort, ExtensionType disturbanceType)
         {
-            SiteVars.summaryLogMortality.Clear();
-            SummaryLogMortality slm = new SummaryLogMortality();
+            List<Cohort> speciesCohorts;
+            if (!cohorts.TryGetValue(cohort.Species, out speciesCohorts) || !speciesCohorts.Remove(cohort))
+                return;  // already removed
 
-            cohorts[cohort.Species].Remove(cohort);
-
-            if (cohorts[cohort.Species].Count == 0)
+            if (speciesCohorts.Count == 0)
             {
                 cohorts.Remove(cohort.Species);
             }
@@ -803,30 +802,34 @@ namespace Landis.Library.DensityCohorts
 
         public void AddNewCohort(Cohort newCohort)
         {
-            if (cohorts.ContainsKey(newCohort.Species))
+            List<Cohort> speciesCohorts;
+            if (cohorts.TryGetValue(newCohort.Species, out speciesCohorts))
             {
-                // This should deliver only one KeyValuePair
-                KeyValuePair<ISpecies, List<Cohort>> i = new List<KeyValuePair<ISpecies, List<Cohort>>>(cohorts.Where(o => o.Key == newCohort.Species))[0];
-
-                //List<Cohort> Cohorts = new List<Cohort>(i.Value.Where(o => o.Age < CohortBinSize));
-                List<Cohort> Cohorts = new List<Cohort>(i.Value.Where(o => o.Age < Timestep));
-
-                if(Cohorts.Count > 1)
+                //  Young cohorts (age below the succession timestep) are merged into one.
+                //  When more than one exists, the extras are merged and removed; they used
+                //  to be merged but left in the list, which counted their trees twice.
+                Cohort young = null;
+                for (int c = speciesCohorts.Count - 1; c >= 0; c--)
                 {
-                    foreach(Cohort Cohort in Cohorts.Skip(1))
+                    if (speciesCohorts[c].Age >= Timestep)
+                        continue;
+                    if (young == null)
+                        young = speciesCohorts[c];
+                    else
                     {
-                        newCohort.Accumulate(Cohort);
+                        speciesCohorts[c].Accumulate(young);
+                        speciesCohorts.Remove(young);
+                        young = speciesCohorts[c];
                     }
-                }                
+                }
 
-                if (Cohorts.Count() > 0)
+                if (young != null)
                 {
-                    Cohorts[0].Accumulate(newCohort);
+                    young.Accumulate(newCohort);
                     return;
                 }
 
-                cohorts[newCohort.Species].Add(newCohort);
-
+                speciesCohorts.Add(newCohort);
                 return;
             }
             cohorts.Add(newCohort.Species, new List<Cohort>(new Cohort[] { newCohort }));

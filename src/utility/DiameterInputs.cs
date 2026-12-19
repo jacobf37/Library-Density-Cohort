@@ -1,6 +1,7 @@
 //  Authors:  Robert M. Scheller, James B. Domingo
 
 using Landis.Core;
+using System;
 using System.Collections.Generic;
 using System.IO;
 
@@ -48,6 +49,7 @@ namespace Landis.Library.DensityCohorts
             try
             {
                 allData = Landis.Data.Load<Dictionary<string,Dictionary<string, IDiameterInputRecord>>>(filename, parser);
+                lookupCache = null;
             }
             catch (FileNotFoundException)
             {
@@ -65,18 +67,40 @@ namespace Landis.Library.DensityCohorts
         /// </summary>
         public static float Lookup(IEcoregion ecoregion, ISpecies species, int age)
         {
-            Dictionary<int, double> diameters = allData[ecoregion.Name][species.Name].Diameters;
-            double value;
-            if (diameters.TryGetValue(age, out value))
-                return (float)value;
+            //  Each ecoregion/species table is expanded once into an array by age (with the
+            //  nearest-tabulated-age-below rule already applied), since this is called per
+            //  cohort many times each step.
+            if (lookupCache == null)
+                lookupCache = new float[EcoregionData.ModelCore.Ecoregions.Count][][];
+            float[][] byEcoregion = lookupCache[ecoregion.Index];
+            if (byEcoregion == null)
+                byEcoregion = lookupCache[ecoregion.Index] = new float[EcoregionData.ModelCore.Species.Count][];
+            float[] byAge = byEcoregion[species.Index];
+            if (byAge == null)
+                byAge = byEcoregion[species.Index] = ExpandTable(allData[ecoregion.Name][species.Name].Diameters);
 
-            int nearestAge = -1;
+            if (age < 0 || byAge.Length == 0)
+                return 0f;
+            return age < byAge.Length ? byAge[age] : byAge[byAge.Length - 1];
+        }
+
+        private static float[][][] lookupCache;   // [ecoregion index][species index][age]
+
+        private static float[] ExpandTable(Dictionary<int, double> diameters)
+        {
+            int maxAge = -1;
             foreach (int tableAge in diameters.Keys)
+                maxAge = Math.Max(maxAge, tableAge);
+            float[] byAge = new float[maxAge + 1];
+            float current = 0f;
+            for (int a = 0; a <= maxAge; a++)
             {
-                if (tableAge <= age && tableAge > nearestAge)
-                    nearestAge = tableAge;
+                double value;
+                if (diameters.TryGetValue(a, out value))
+                    current = (float)value;
+                byAge[a] = current;
             }
-            return nearestAge < 0 ? 0f : (float)diameters[nearestAge];
+            return byAge;
         }
     }
 

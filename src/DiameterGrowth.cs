@@ -187,6 +187,32 @@ namespace Landis.Library.DensityCohorts
             double aspect = siteData.Aspect * Math.PI / 180.0;
             double scale = years / PeriodYears * DensityTaper(siteRD, EcoregionData.GSO4[ecoregion]);
 
+            //  Basal area in larger cohorts (ft2/acre) for every cohort, from one sort by diameter
+            //  (largest first) and a running sum, instead of a loop over all cohorts per cohort.
+            double[] balByCohort = new double[n];
+            int[] bySize = new int[n];
+            for (int i = 0; i < n; i++) bySize[i] = i;
+            Array.Sort(bySize, (x, y) => dbhCm[y].CompareTo(dbhCm[x]));
+            double larger = 0.0;
+            for (int k = 0; k < n; )
+            {
+                int end = k;
+                double tie = 0.0;
+                while (end < n && dbhCm[bySize[end]] == dbhCm[bySize[k]])
+                {
+                    int j = bySize[end++];
+                    if (counts[j])
+                    {
+                        double dj = dbhCm[j] / CmPerInch;
+                        tie += BasalAreaFactor * dj * dj * cohorts[j].Treenumber / cellAcres;
+                    }
+                }
+                for (int t = k; t < end; t++)
+                    balByCohort[bySize[t]] = larger;   // strictly larger cohorts only
+                larger += tie;
+                k = end;
+            }
+
             for (int i = 0; i < n; i++)
             {
                 Cohort cohort = cohorts[i];
@@ -207,15 +233,7 @@ namespace Landis.Library.DensityCohorts
                 {
                     double dIn = Math.Max(d / CmPerInch, 0.1);
 
-                    //  Basal area in larger cohorts (ft2/acre)
-                    double bal = 0.0;
-                    for (int j = 0; j < n; j++)
-                    {
-                        if (j == i || !counts[j] || dbhCm[j] <= d)
-                            continue;
-                        double dj = dbhCm[j] / CmPerInch;
-                        bal += BasalAreaFactor * dj * dj * cohorts[j].Treenumber / cellAcres;
-                    }
+                    double bal = balByCohort[i];
 
                     double lnDDS = PredictLnDDS(c, dIn, bal, totalBA, siteRD, maxDbh > 0 ? d / maxDbh : 1.0,
                                                 siteData.SiteIndex, elev, slope, aspect);

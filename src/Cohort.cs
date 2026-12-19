@@ -60,8 +60,6 @@ namespace Landis.Library.DensityCohorts
             get
             {
                 //JSF - Output for Biomass in FIA units
-                
-                ISpeciesDensity speciesdensity = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index];
                 float bioCoef_1 = SpeciesParameters.biomass_util.GetBiomassData(this.speciesDensity.BiomassClass, 1);
                 float bioCoef_2 = SpeciesParameters.biomass_util.GetBiomassData(this.speciesDensity.BiomassClass, 2);
                 double biomass = Math.Exp(bioCoef_1 + (bioCoef_2 * Math.Log(Diameter))) * this.data.Treenumber; // Mg/cell
@@ -79,10 +77,11 @@ namespace Landis.Library.DensityCohorts
         {
             get
             {
-                //  With dynamic diameter growth on, the cohort's diameter is state that
-                //  DiameterGrowth increments. Cohorts that have none yet (new cohorts)
-                //  fall back to the age-diameter table.
-                if (DiameterGrowth.Enabled && data.Diameter > 0)
+                //  The stored diameter is kept current in both modes: DiameterGrowth grows it,
+                //  and in age-diameter table mode the constructors and IncrementAge set it from
+                //  the cohort's own ecoregion. Only cohorts with none yet (new cohorts) fall back
+                //  to the table, using the static current-site ecoregion.
+                if (data.Diameter > 0)
                     return data.Diameter;
                 return DiameterInputs.Lookup(ecoregion, species, Age);
             }
@@ -116,7 +115,15 @@ namespace Landis.Library.DensityCohorts
 
         public void Accumulate(Cohort c)
         {
-            data.Treenumber += c.data.Treenumber;
+            int n1 = data.Treenumber, n2 = c.data.Treenumber;
+            float d1 = data.Diameter, d2 = c.data.Diameter;
+            data.Treenumber = n1 + n2;
+            //  Keep the merged cohort's quadratic mean diameter when both have one
+            if (d1 > 0 && d2 > 0 && n1 + n2 > 0)
+                data.Diameter = (float)Math.Sqrt(((double)n1 * d1 * d1 + (double)n2 * d2 * d2) / (n1 + n2));
+            else if (d1 <= 0 && d2 > 0)
+                data.Diameter = d2;
+            data.Biomass = this.Biomass;
         }
 
         //---------------------------------------------------------------------
@@ -364,13 +371,7 @@ namespace Landis.Library.DensityCohorts
 
         public float ComputeCohortRD(Cohort cohort)
         {
-            ISpeciesDensity speciesDensity = SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index];
-
-            float tmp_term1 = (float)Math.Pow((cohort.Diameter / 25.4), 1.605);
-            float tmp_term2 = 10000 / speciesDensity.MaxSDI;
-            int tmp_term3 = cohort.Treenumber;
-            float cohortRD = tmp_term1 * tmp_term2 * tmp_term3 / (float)Math.Pow(EcoregionData.ModelCore.CellLength, 2);
-            return cohortRD;
+            return (float)SiteVars.CohortRD(cohort);
         }
 
         //---------------------------------------------------------------------

@@ -75,6 +75,8 @@ namespace Landis.Library.DensityCohorts
             {
                 NaturalMortality(siteCohorts, 0);//kill all ages of trees
 
+                //  Recompute RD so self-thinning only removes the excess left after NaturalMortality
+                SiteVars.TotalSiteRD(siteCohorts);
                 if (SiteVars.SiteRD[siteCohorts.Site] > GSO4)
                 {
                     SelfthinningTest(siteCohorts);
@@ -85,124 +87,56 @@ namespace Landis.Library.DensityCohorts
 
         public static void NaturalMortality(Landis.Library.DensityCohorts.SiteCohorts siteCohorts, int StartAge)
         {
+            //  StartAge 0 kills trees in all cohorts; otherwise only cohorts no older than
+            //  StartAge succession timesteps (the youngest trees).
             double DQ_const = 3.1415926 / (4 * 0.0002471 * Math.Pow(EcoregionData.ModelCore.CellLength, 2) * Math.Pow(30.48, 2));
-            Random rand = new Random();
-            //kill all tree, else kill youngest tree
-            if (StartAge == 0)
+            int timestep = Landis.Library.DensityCohorts.Cohorts.SuccessionTimeStep;
+            List<Cohort> allCohorts = siteCohorts.AllCohorts;
+
+            //  Site basal area (ft2/acre)
+            double tmpDQ = 0;
+            foreach (Cohort cohort in allCohorts)
             {
-                double tmpDQ = 0;
-
-                foreach (Landis.Library.DensityCohorts.ICohort cohort in siteCohorts.AllCohorts)
-                {
-                    if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType >= 0)
-                    {
-                        tmpDQ += Math.Pow(cohort.Diameter, 2) * DQ_const * cohort.Treenumber;
-                    }
-                }
-                //====================================================================================================
-                foreach (Landis.Library.DensityCohorts.ICohort cohort in siteCohorts.AllCohorts)
-                {
-                    if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType >= 0)
-                    {
-                        double TmpMortality = Landis.Library.DensityCohorts.Cohorts.SuccessionTimeStep / 10 / (1.0 + Math.Exp(3.25309 - 0.00072647 * tmpDQ + 0.01668809 * cohort.Diameter / 2.54));
-                        TmpMortality = (1.0f < TmpMortality ? 1.0f : TmpMortality);
-
-                        double DeadTree = cohort.Treenumber * TmpMortality;
-
-                        Debug.Assert(DeadTree <= UINT_MAX && DeadTree >= 0);
-
-                        int DeadTreeInt = (int)DeadTree;
-
-                        //if (DeadTree - DeadTreeInt >= 0.0001)
-                        if (DeadTree > DeadTreeInt)
-                        {
-                            if (rand.NextDouble() < 0.1)
-                                DeadTreeInt++;
-                        }
-
-                        if (DeadTreeInt >= cohort.Treenumber)
-                        {
-                            DeadBiomass.TreesDied(siteCohorts.Site, cohort, cohort.Treenumber);
-                            siteCohorts.RemoveCohort((Cohort)cohort, null);
-                            
-
-                        }
-                        else if (DeadTreeInt > 0)
-                        {
-                            cohort.ChangeTreenumber(-DeadTreeInt);
-                            DeadBiomass.TreesDied(siteCohorts.Site, cohort, DeadTreeInt);
-
-                        }
-
-
-
-                        tmpDQ -= Math.Pow(cohort.Diameter, 2) * DQ_const * DeadTree;
-                    }
-                        else
-                        {
-                            cohort.ChangeTreenumber((int)Math.Pow(EcoregionData.ModelCore.CellLength, 2));
-                        }
-
-                    
-                }
-                //====================================================================================================
-
+                if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType >= 0)
+                    tmpDQ += Math.Pow(cohort.Diameter, 2) * DQ_const * cohort.Treenumber;
             }
-            else //kill youngest tree
+
+            foreach (Cohort cohort in allCohorts)
             {
-                double tmpDQ = 0;
-
-                foreach (Landis.Library.DensityCohorts.ICohort cohort in siteCohorts.AllCohorts)
+                if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType < 0)
                 {
-                    if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType >= 0)
-                    {
-                            tmpDQ += Math.Pow(cohort.Diameter, 2) * DQ_const * cohort.Treenumber;
-                    }
+                    cohort.ChangeTreenumber((int)Math.Pow(EcoregionData.ModelCore.CellLength, 2));
+                    continue;
+                }
+                if (StartAge != 0 && cohort.Age > timestep * StartAge)
+                    continue;
+
+                //  timestep / 10.0: the integer division timestep / 10 was 0 for timesteps under 10
+                double TmpMortality = timestep / 10.0 / (1.0 + Math.Exp(3.25309 - 0.00072647 * tmpDQ + 0.01668809 * cohort.Diameter / 2.54));
+                TmpMortality = Math.Min(1.0, TmpMortality);
+
+                double DeadTree = cohort.Treenumber * TmpMortality;
+                Debug.Assert(DeadTree <= UINT_MAX && DeadTree >= 0);
+
+                //  Whole trees; the fraction dies with probability equal to the fraction
+                //  (it used to be 0.1 whatever the fraction).
+                int DeadTreeInt = (int)DeadTree;
+                if (EcoregionData.ModelCore.GenerateUniform() < DeadTree - DeadTreeInt)
+                    DeadTreeInt++;
+
+                if (DeadTreeInt >= cohort.Treenumber)
+                {
+                    DeadTreeInt = cohort.Treenumber;
+                    DeadBiomass.TreesDied(siteCohorts.Site, cohort, DeadTreeInt);
+                    siteCohorts.RemoveCohort(cohort, null);
+                }
+                else if (DeadTreeInt > 0)
+                {
+                    cohort.ChangeTreenumber(-DeadTreeInt);
+                    DeadBiomass.TreesDied(siteCohorts.Site, cohort, DeadTreeInt);
                 }
 
-                foreach (Landis.Library.DensityCohorts.ICohort cohort in siteCohorts.AllCohorts)
-                {
-                    if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType >= 0)
-                    {
-                        if (cohort.Age <= (Landis.Library.DensityCohorts.Cohorts.SuccessionTimeStep * StartAge))
-                        {
-                            double TmpMortality = Landis.Library.DensityCohorts.Cohorts.SuccessionTimeStep / 10 / (1.0 + Math.Exp(3.25309 - 0.00072647 * tmpDQ + 0.01668809 * cohort.Diameter / 2.54));
-                            TmpMortality = (1.0f < TmpMortality ? 1.0f : TmpMortality);
-
-                            double DeadTree = cohort.Treenumber * TmpMortality;
-
-                            Debug.Assert(DeadTree <= UINT_MAX && DeadTree >= 0);
-
-                            int DeadTreeInt = (int)DeadTree;
-
-                            //if (DeadTree - DeadTreeInt >= 0.0001)
-                            if (DeadTree > DeadTreeInt)
-                            {
-                                if (rand.NextDouble() < 0.1)
-                                    DeadTreeInt++;
-                            }
-
-                            if (DeadTreeInt >= cohort.Treenumber)
-                            {
-                                DeadBiomass.TreesDied(siteCohorts.Site, cohort, cohort.Treenumber);
-                                siteCohorts.RemoveCohort((Cohort)cohort, null);
-
-                            }
-                            else if (DeadTreeInt > 0)
-                            {
-                                cohort.ChangeTreenumber(-DeadTreeInt);
-                                DeadBiomass.TreesDied(siteCohorts.Site, cohort, DeadTreeInt);
-
-                            }
-
-                            tmpDQ -= Math.Pow(cohort.Diameter, 2) * DQ_const * DeadTree;
-                        }
-                    }
-                    else
-                    {
-                        cohort.ChangeTreenumber((int)Math.Pow(EcoregionData.ModelCore.CellLength, 2));
-                    }
-                }
+                tmpDQ -= Math.Pow(cohort.Diameter, 2) * DQ_const * DeadTreeInt;
             }
         }
         //====NaturalMortality()====================================================================================================
@@ -263,66 +197,97 @@ namespace Landis.Library.DensityCohorts
         public static void SelfthinningTest(Landis.Library.DensityCohorts.SiteCohorts siteCohorts)
         {
             double targetRD = SiteVars.SiteRD[siteCohorts.Site] - EcoregionData.GSO4[siteCohorts.Ecoregion];
-            double qmd = siteCohorts.siteQMD;
             float[] shadeArray = new float[] { 0.0f, 0.1f, 0.3f, 0.5f, 0.7f, 0.9f };
-            //SortedList<double, Landis.Library.DensityCohorts.ICohort> cohortMortality = new SortedList<double, Library.DensityCohorts.ICohort>();
-            SortedDictionary<int, double> cohortMortality = new SortedDictionary<int, double>();
 
-            for (int i = 0; i < siteCohorts.AllCohorts.Count; i++)
+            //  The cohort list is taken once: AllCohorts builds a new list on every access.
+            List<Cohort> allCohorts = siteCohorts.AllCohorts;
+            int n = allCohorts.Count;
+            if (n == 0 || targetRD <= 0)
+                return;
+
+            //  Mortality efficiency from FVS's PEFF curve, which takes the cohort's percentile
+            //  (0-100) in the site's basal area distribution: the share of basal area in trees no
+            //  larger than it. It used to be given D / QMD (about 0 to 3), which made it nearly
+            //  constant, so only shade tolerance mattered.
+            double[] ba = new double[n];
+            double totalBA = 0;
+            for (int i = 0; i < n; i++)
             {
-                double reldia = siteCohorts.AllCohorts[i].Diameter / qmd;
-                double mort = (0.84525 - (0.01074 * reldia) + (0.0000002 * Math.Pow(reldia, 3))) * (1 - shadeArray[siteCohorts.AllCohorts[i].Species.ShadeTolerance]);
-                if (mort <= 0.0) { mort = 0.01; }
-                cohortMortality.Add(i, mort);
+                double d = allCohorts[i].Diameter;
+                ba[i] = d * d * allCohorts[i].Treenumber;
+                totalBA += ba[i];
+            }
+            int[] bySize = new int[n];
+            for (int i = 0; i < n; i++) bySize[i] = i;
+            Array.Sort(bySize, (x, y) => allCohorts[x].Diameter.CompareTo(allCohorts[y].Diameter));
+            double[] percentile = new double[n];
+            double running = 0;
+            for (int k = 0; k < n; )
+            {
+                //  Cohorts with the same diameter share a percentile
+                int end = k;
+                double tie = 0;
+                while (end < n && allCohorts[bySize[end]].Diameter == allCohorts[bySize[k]].Diameter)
+                    tie += ba[bySize[end++]];
+                running += tie;
+                for (int j = k; j < end; j++)
+                    percentile[bySize[j]] = totalBA > 0 ? 100.0 * running / totalBA : 50.0;
+                k = end;
             }
 
+            //  Cohort indices, highest mortality first
+            List<int> order = new List<int>(n);
+            double[] mort = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                double pct = percentile[i];
+                double m = (0.84525 - (0.01074 * pct) + (0.0000002 * Math.Pow(pct, 3))) * (1 - shadeArray[allCohorts[i].Species.ShadeTolerance]);
+                mort[i] = m <= 0.0 ? 0.01 : m;
+                order.Add(i);
+            }
+            order.Sort((x, y) => mort[y].CompareTo(mort[x]));
 
-            var sortedDict = from entry in cohortMortality orderby entry.Value descending select entry;
-            var sortedMortality = sortedDict.ToDictionary(pair => pair.Key, pair => pair.Value);
-            Dictionary<int, Cohort> deathCohorts = new Dictionary<int, Cohort>();
-            //  Dead trees per cohort (by index in AllCohorts); they become
-            //  snags and dead biomass once thinning is done.
-            Dictionary<int, int> deadTreesByCohort = new Dictionary<int, int>();
-
-
+            //  Dead trees per cohort; they become snags and dead biomass once thinning is done.
+            int[] deadTrees = new int[n];
             double countRD = targetRD;
 
-            Random randomNumber = new Random();
-
-            while (countRD > 0)
+            while (countRD > 0 && order.Count > 0)
             {
-                if (sortedMortality.Count == 0) { break; }
-                foreach (KeyValuePair<int, double> item in sortedMortality)
+                //  Cohorts with no trees left drop out (removed from the list after the pass,
+                //  not while looping over it).
+                List<int> emptied = null;
+                foreach (int i in order)
                 {
-                    if (siteCohorts.AllCohorts[item.Key].Treenumber <= 0) 
-                    { 
-                        sortedMortality.Remove(item.Key);
-                        deathCohorts.Add(item.Key, siteCohorts.AllCohorts[item.Key]);
+                    Cohort cohort = allCohorts[i];
+                    if (cohort.Treenumber <= 0)
+                    {
+                        (emptied ?? (emptied = new List<int>())).Add(i);
                         continue;
                     }
 
-                    if (randomNumber.NextDouble() < item.Value)
+                    if (EcoregionData.ModelCore.GenerateUniform() < mort[i])
                     {
-                        int deadTrees = 1;
-                        float deadRD = computeMortalityRD(siteCohorts.AllCohorts[item.Key], deadTrees);
-
-                        siteCohorts.AllCohorts[item.Key].ChangeTreenumber(-deadTrees);
-                        //SiteVars.SnagCohorts[siteCohorts.Site].AddNewCohort(siteCohorts.AllCohorts[item.Key].DensitySpecies.SnagType, 0, siteCohorts.AllCohorts[item.Key].Diameter, deadTrees);
-                        int deadSoFar;
-                        deadTreesByCohort.TryGetValue(item.Key, out deadSoFar);
-                        deadTreesByCohort[item.Key] = deadSoFar + deadTrees;
-                        countRD -= deadRD;
+                        countRD -= computeMortalityRD(cohort, 1);
+                        cohort.ChangeTreenumber(-1);
+                        deadTrees[i]++;
+                        if (countRD <= 0)
+                            break;
                     }
                 }
+                if (emptied != null)
+                    foreach (int i in emptied)
+                        order.Remove(i);
             }
 
-            //  Before emptied cohorts are removed, so AllCohorts indexes still match.
-            foreach (KeyValuePair<int, int> item in deadTreesByCohort)
-                DeadBiomass.TreesDied(siteCohorts.Site, siteCohorts.AllCohorts[item.Key], item.Value);
-
-                foreach (KeyValuePair<int, Cohort> item in deathCohorts)
+            for (int i = 0; i < n; i++)
             {
-                siteCohorts.RemoveCohort((Cohort)item.Value, null);
+                if (deadTrees[i] > 0)
+                    DeadBiomass.TreesDied(siteCohorts.Site, allCohorts[i], deadTrees[i]);
+            }
+            for (int i = 0; i < n; i++)
+            {
+                if (allCohorts[i].Treenumber <= 0)
+                    siteCohorts.RemoveCohort(allCohorts[i], null);
             }
         }
 
@@ -330,13 +295,7 @@ namespace Landis.Library.DensityCohorts
 
         public static float computeMortalityRD(Landis.Library.DensityCohorts.ICohort cohort, int deadTrees)
         {
-            ISpeciesDensity speciesDensity = SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index];
-
-            float tmp_term1 = (float)Math.Pow((cohort.Diameter / 25.4), 1.605);
-            float tmp_term2 = 10000 / speciesDensity.MaxSDI;
-            int tmp_term3 = deadTrees;
-            float deadRD = tmp_term1 * tmp_term2 * tmp_term3 / (float)Math.Pow(EcoregionData.ModelCore.CellLength, 2);
-            return deadRD;
+            return (float)SiteVars.CohortRD(cohort, deadTrees);
         }
 
         public static int computeShade(SiteCohorts siteCohorts)

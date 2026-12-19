@@ -175,9 +175,9 @@ namespace Landis.Library.DensityCohorts
         /// </summary>
         public void AddNewCohort(ushort age, int initialTrees, IEcoregion ecoregion)
         {
-            CohortData newCohortData = new CohortData(age, initialTrees);
-            Cohort cohort = new Cohort(species, age, initialTrees, ecoregion);           
-            this.cohortData.Add(newCohortData);
+            //  Diameter and biomass are filled in by UpdateDiameterAndBiomass. (A full Cohort used
+            //  to be built here, with a table lookup and biomass, and then thrown away.)
+            this.cohortData.Add(new CohortData(age, initialTrees));
         }
 
         //---------------------------------------------------------------------
@@ -187,9 +187,7 @@ namespace Landis.Library.DensityCohorts
         /// </summary>
         public void AddNewCohort(ushort age, int initialTrees)
         {
-            CohortData newCohortData = new CohortData(age, initialTrees);
-            Cohort cohort = new Cohort(species, age, initialTrees);
-            this.cohortData.Add(newCohortData);
+            this.cohortData.Add(new CohortData(age, initialTrees));
         }
 
         //---------------------------------------------------------------------

@@ -54,6 +54,12 @@ namespace Landis.Library.DensityCohorts
             coefficients = speciesCoefficients;
             random = new Random(seed);
             Enabled = true;
+
+            foreach (ISpecies species in EcoregionData.ModelCore.Species)
+            {
+                if (species.Index >= speciesCoefficients.Length || speciesCoefficients[species.Index] == null)
+                    EcoregionData.ModelCore.UI.WriteLine("   WARNING: FVS mortality: no coefficients for {0}; it gets no background mortality.", species.Name);
+            }
         }
 
         //---------------------------------------------------------------------
@@ -254,15 +260,28 @@ namespace Landis.Library.DensityCohorts
                 ba[i] = tpa[i] * dIn[i] * dIn[i];
                 totalBa += ba[i];
             }
+            //  Percentile in the basal area distribution: share of BA in trees no larger than each
+            //  cohort, from one sort by diameter and a running sum.
+            double[] belowByCohort = new double[n];
+            int[] bySize = new int[n];
+            for (int i = 0; i < n; i++) bySize[i] = i;
+            Array.Sort(bySize, (x, y) => dIn[x].CompareTo(dIn[y]));
+            double running = 0;
+            for (int k = 0; k < n; )
+            {
+                int end = k;
+                while (end < n && dIn[bySize[end]] == dIn[bySize[k]])
+                    running += ba[bySize[end++]];
+                for (int t = k; t < end; t++)
+                    belowByCohort[bySize[t]] = running;
+                k = end;
+            }
+
             double[] eff = new double[n];
             double totalTpa = 0;
             for (int i = 0; i < n; i++)
             {
-                //  Percentile in the basal area distribution: share of BA in trees no larger than this one
-                double below = 0;
-                for (int j = 0; j < n; j++)
-                    if (dIn[j] <= dIn[i])
-                        below += ba[j];
+                double below = belowByCohort[i];
                 double pct = totalBa > 0 ? 100.0 * below / totalBa : 50.0;
                 double peff = 0.84525 - 0.01074 * pct + 0.0000002 * Math.Pow(pct, 3.0);
                 peff = Math.Min(1.0, Math.Max(0.01, peff));

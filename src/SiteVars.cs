@@ -59,20 +59,32 @@ namespace Landis.Library.DensityCohorts
         {
             SnagCohorts = EcoregionData.ModelCore.GetSiteVar<ISiteSnagCohorts>("Succession.SnagCohorts");
         }
+        /// <summary>
+        /// Relative density of one cohort, or of the given number of its trees: trees per hectare
+        /// times (DBH / 25.4 cm)^1.605, over the species' MaxSDI (trees/ha at 25.4 cm).
+        /// </summary>
+        public static double CohortRD(Landis.Library.DensityCohorts.ICohort cohort, int trees)
+        {
+            int maxSDI = SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].MaxSDI;
+            if (maxSDI <= 0 || trees <= 0)
+                return 0.0;
+            double cellArea = EcoregionData.ModelCore.CellLength * EcoregionData.ModelCore.CellLength;
+            return Math.Pow(cohort.Diameter / 25.4, 1.605) * (10000.0 / maxSDI) * trees / cellArea;
+        }
+
+        public static double CohortRD(Landis.Library.DensityCohorts.ICohort cohort)
+        {
+            return CohortRD(cohort, cohort.Treenumber);
+        }
+
         public static void SpeciesSiteRD(Landis.Library.DensityCohorts.SpeciesCohorts speciesCohorts, ActiveSite site)
         {
             float siteRD = 0;
 
-            ISpeciesDensity speciesDensity = SpeciesParameters.SpeciesDensity.AllSpecies[speciesCohorts.Species.Index];
             //foreach (Landis.Library.DensityCohorts.ICohort cohort in speciesCohorts)
             for (int s = 0; s < speciesCohorts.Count; s++)
             {
-                Landis.Library.DensityCohorts.ICohort cohort = speciesCohorts[s];
-                double tmp_term1 = Math.Pow((cohort.Diameter / 25.4), 1.605);
-                float tmp_term2 = 10000 / speciesDensity.MaxSDI;
-                int tmp_term3 = cohort.Treenumber;
-                double tmp = tmp_term1 * tmp_term2 * tmp_term3 / Math.Pow(EcoregionData.ModelCore.CellLength, 2);
-                siteRD += (float)tmp;
+                siteRD += (float)CohortRD(speciesCohorts[s]);
             }
 
             SiteVars.SiteRD[site] = siteRD;
@@ -81,55 +93,31 @@ namespace Landis.Library.DensityCohorts
 
         public static void TotalSiteRD(Landis.Library.DensityCohorts.SiteCohorts cohorts)
         {
-
-            float siteRD = 0;
-            Landis.Library.DensityCohorts.Cohort.SetSiteAccessFunctions(cohorts);
             if (cohorts == null)
-            {
-                SiteVars.SiteRD[cohorts.Site] = siteRD;
-            }
-            else
-            {
-                foreach (Landis.Library.DensityCohorts.ICohort cohort in cohorts.AllCohorts)
-                {
-                    if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType == 3)
-                    {
-                        siteRD += 0;
-                    }
-                    else
-                    {
-                        double tmp_term1 = Math.Pow((cohort.Diameter / 25.4), 1.605);
-                        float tmp_term2 = 10000 / SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].MaxSDI;
-                        int tmp_term3 = cohort.Treenumber;
-                        double tmp = tmp_term1 * tmp_term2 * tmp_term3 / Math.Pow(EcoregionData.ModelCore.CellLength, 2);
-                        siteRD += (float)tmp;
-                    }
-                }
+                return;
 
-                SiteVars.SiteRD[cohorts.Site] = siteRD;
+            Landis.Library.DensityCohorts.Cohort.SetSiteAccessFunctions(cohorts);
+            double siteRD = 0;
+            foreach (Landis.Library.DensityCohorts.ICohort cohort in cohorts.AllCohorts)
+            {
+                if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType != 3)
+                    siteRD += CohortRD(cohort);
             }
-            //return siteRD;
+            SiteVars.SiteRD[cohorts.Site] = (float)siteRD;
         }
 
         public static void TotalSiteFineFuels(Landis.Library.DensityCohorts.SiteCohorts cohorts)
         {
-
-            double siteFF = 0;
-            Landis.Library.DensityCohorts.Cohort.SetSiteAccessFunctions(cohorts);
             if (cohorts == null)
-            {
-                SiteVars.FineFuels[cohorts.Site] = siteFF;
-            }
-            else
-            {
-                foreach (Landis.Library.DensityCohorts.ICohort cohort in cohorts.AllCohorts)
-                {
-                    siteFF += (double)200.0;
-                }
+                return;
 
-                SiteVars.FineFuels[cohorts.Site] = siteFF;
+            Landis.Library.DensityCohorts.Cohort.SetSiteAccessFunctions(cohorts);
+            double siteFF = 0;
+            foreach (Landis.Library.DensityCohorts.ICohort cohort in cohorts.AllCohorts)
+            {
+                siteFF += (double)200.0;
             }
-            //return siteRD;
+            SiteVars.FineFuels[cohorts.Site] = siteFF;
         }
 
         public static ISiteVar<float> SiteRD 
@@ -223,66 +211,28 @@ namespace Landis.Library.DensityCohorts
 
         public static float TotalSDI(Landis.Library.DensityCohorts.SiteCohorts cohorts)
         {
-
-            float sdi = 0;
-            Landis.Library.DensityCohorts.Cohort.SetSiteAccessFunctions(cohorts);
-            if (cohorts == null)
-            {
-                SiteVars.SiteRD[cohorts.Site] = sdi;
-            }
-            else
-            {
-                foreach (Landis.Library.DensityCohorts.ICohort cohort in cohorts.AllCohorts)
-                {
-                    if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType == 3)
-                    {
-                        sdi += 0;
-                    }
-                    else
-                    {
-                        double tmp_term1 = Math.Pow((cohort.Diameter / 25.4), 1.605);
-                        float tmp_term2 = 10000 / SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].MaxSDI;
-                        int tmp_term3 = cohort.Treenumber;
-                        double tmp = tmp_term1 * tmp_term2 * tmp_term3 / Math.Pow(EcoregionData.ModelCore.CellLength, 2);
-                        sdi += (float)(cohort.Treenumber * Math.Pow(cohort.Diameter/10, 1.6));
-                    }
-                }
-
-                
-            }
-            return sdi;
+            //  Same as SiteSDI. This used to compute N * (D_cm / 10)^1.6, which mixed units.
+            return SiteSDI(cohorts);
         }
         //---------------------------------------------------------------------
 
+        /// <summary>
+        /// Site stand density index: trees per hectare times (DBH / 25.4 cm)^1.605, summed over cohorts.
+        /// </summary>
         public static float SiteSDI(Landis.Library.DensityCohorts.SiteCohorts cohorts)
         {
-
-            float sdi = 0;
-            Landis.Library.DensityCohorts.Cohort.SetSiteAccessFunctions(cohorts);
             if (cohorts == null)
-            {
-                SiteVars.SiteRD[cohorts.Site] = sdi;
-            }
-            else
-            {
-                foreach (Landis.Library.DensityCohorts.ICohort cohort in cohorts.AllCohorts)
-                {
-                    if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType == 3)
-                    {
-                        sdi += 0;
-                    }
-                    else
-                    {
-                        double tmp_term1 = Math.Pow((cohort.Diameter / 25.4), 1.605);
-                        double tmp_term2 = cohort.Treenumber / (Math.Pow(EcoregionData.ModelCore.CellLength, 2) / 10000);
-                        double tmp = tmp_term1 * tmp_term2;
-                        sdi += (float)tmp;
-                    }
-                }
+                return 0f;
 
-
+            Landis.Library.DensityCohorts.Cohort.SetSiteAccessFunctions(cohorts);
+            double hectares = EcoregionData.ModelCore.CellLength * EcoregionData.ModelCore.CellLength / 10000.0;
+            double sdi = 0;
+            foreach (Landis.Library.DensityCohorts.ICohort cohort in cohorts.AllCohorts)
+            {
+                if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType != 3)
+                    sdi += Math.Pow(cohort.Diameter / 25.4, 1.605) * cohort.Treenumber / hectares;
             }
-            return sdi;
+            return (float)sdi;
         }
         //---------------------------------------------------------------------
 
@@ -303,7 +253,7 @@ namespace Landis.Library.DensityCohorts
                     }
                 }
             }
-            return (ba_numerator / ba_denominator);
+            return ba_denominator > 0 ? ba_numerator / ba_denominator : 0.0;
         }
 
 

@@ -11,29 +11,35 @@ namespace Landis.Library.DensityCohorts
     {
         static List<Tuple<ISpecies, ISpeciesDensity>> SpeciesCombinations;
 
-        public List<ISpeciesDensity> AllSpecies 
-         { 
-             get
-             { 
-                 return SpeciesCombinations.Select(combination => combination.Item2).ToList(); 
-             } 
-         } 
- 
- 
-         public ISpeciesDensity this[ISpecies species] 
-         { 
-             get
-             { 
-                 return SpeciesCombinations.Where(spc => spc.Item1 == species).First().Item2; 
-             } 
-         } 
-         public ISpecies this[ISpeciesDensity species] 
-         { 
-             get
-             { 
-                 return SpeciesCombinations.Where(spc => spc.Item2 == species).First().Item1; 
-             } 
-         }
+        //  Density species by species index, built once. AllSpecies used to build a new
+        //  list on every call, and it is called per cohort in most loops.
+        //  The list type is kept so extensions compiled against it still load; callers must not change it.
+        static List<ISpeciesDensity> speciesByIndex;
+        static ISpecies[] coreSpeciesByIndex;
+
+        public List<ISpeciesDensity> AllSpecies
+        {
+            get
+            {
+                return speciesByIndex;
+            }
+        }
+
+
+        public ISpeciesDensity this[ISpecies species]
+        {
+            get
+            {
+                return speciesByIndex[species.Index];
+            }
+        }
+        public ISpecies this[ISpeciesDensity species]
+        {
+            get
+            {
+                return coreSpeciesByIndex[species.Index];
+            }
+        }
 
 
         #region private variables
@@ -97,6 +103,14 @@ namespace Landis.Library.DensityCohorts
                 SpeciesDensity species = new SpeciesDensity(spc);
 
                 SpeciesCombinations.Add(new Tuple<ISpecies, ISpeciesDensity>(spc, species));
+            }
+
+            speciesByIndex = new List<ISpeciesDensity>(new ISpeciesDensity[SpeciesCombinations.Count]);
+            coreSpeciesByIndex = new ISpecies[SpeciesCombinations.Count];
+            foreach (Tuple<ISpecies, ISpeciesDensity> combination in SpeciesCombinations)
+            {
+                speciesByIndex[combination.Item1.Index] = combination.Item2;
+                coreSpeciesByIndex[combination.Item1.Index] = combination.Item1;
             }
 
 
