@@ -22,8 +22,9 @@ namespace Landis.Library.DensityCohorts
         // Maximum stand density index (SDI) for species
         int MaxSDI { get; }
 
-        // Total seeds produced by a individual tree
-        int TotalSeed { get; }
+        // DensitySeeding: seeds per mature tree per year (decimal allowed).
+        // Other seeding algorithms: trees established per cell.
+        float TotalSeed { get; }
 
         // Coefficient used to estimate carbon content within biomass
         float CarbonCoef { get; }

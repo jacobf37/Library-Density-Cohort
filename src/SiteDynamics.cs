@@ -57,35 +57,68 @@ namespace Landis.Library.DensityCohorts
                 RDflag = 4;
             }
 
+            //  Deaths this site step, written to Density_Mortality_Log.csv in one batch below
+            List<SummaryLogMortality> mortalityRows = SiteVars.summaryLogMortality != null ? new List<SummaryLogMortality>() : null;
+
             if (0 == RDflag || 1 == RDflag || 2 == RDflag)
             {
-                //GetSeedNumberOnSite(Row, Col);
-
-                //SeedGermination(siteptr, l, RDflag);
-
-                NaturalMortality(siteCohorts, 1);//kill the youngest of trees
-
-
+                NaturalMortality(siteCohorts, 1, mortalityRows);//kill the youngest of trees
             }
             else if (3 == RDflag)
             {
-                NaturalMortality(siteCohorts, 0);//kill all ages of trees
+                NaturalMortality(siteCohorts, 0, mortalityRows);//kill all ages of trees
             }
             else
             {
-                NaturalMortality(siteCohorts, 0);//kill all ages of trees
+                NaturalMortality(siteCohorts, 0, mortalityRows);//kill all ages of trees
 
                 //  Recompute RD so self-thinning only removes the excess left after NaturalMortality
                 SiteVars.TotalSiteRD(siteCohorts);
                 if (SiteVars.SiteRD[siteCohorts.Site] > GSO4)
                 {
-                    SelfthinningTest(siteCohorts);
+                    SelfthinningTest(siteCohorts, mortalityRows);
                     SiteVars.TotalSiteRD(siteCohorts);
                 }
             }
+
+            WriteMortalityRows(mortalityRows);
         }
 
-        public static void NaturalMortality(Landis.Library.DensityCohorts.SiteCohorts siteCohorts, int StartAge)
+        //  Sites grow in parallel, so the shared log table is written under a lock, once per site step.
+        private static readonly object mortalityLogLock = new object();
+
+        private static void AddMortalityRow(List<SummaryLogMortality> rows, SiteCohorts siteCohorts, Landis.Library.DensityCohorts.ICohort cohort, int deadTrees, string cause)
+        {
+            if (rows == null || deadTrees <= 0)
+                return;
+            rows.Add(new SummaryLogMortality
+            {
+                Time = EcoregionData.ModelCore.CurrentTime,
+                SiteIndex = siteCohorts.Site.DataIndex,
+                EcoName = siteCohorts.Ecoregion.Name,
+                Species = cohort.Species.Name,
+                Age = cohort.Age,
+                TreeNumber = deadTrees,
+                Diameter = Math.Round(cohort.Diameter, 1),
+                MortalityCause = cause
+            });
+        }
+
+        private static void WriteMortalityRows(List<SummaryLogMortality> rows)
+        {
+            if (rows == null || rows.Count == 0)
+                return;
+            lock (mortalityLogLock)
+            {
+                SiteVars.summaryLogMortality.Clear();
+                foreach (SummaryLogMortality row in rows)
+                    SiteVars.summaryLogMortality.AddObject(row);
+                SiteVars.summaryLogMortality.WriteToFile();
+            }
+        }
+
+        public static void NaturalMortality(Landis.Library.DensityCohorts.SiteCohorts siteCohorts, int StartAge,
+                                            List<SummaryLogMortality> mortalityRows = null)
         {
             //  StartAge 0 kills trees in all cohorts; otherwise only cohorts no older than
             //  StartAge succession timesteps (the youngest trees).
@@ -125,8 +158,11 @@ namespace Landis.Library.DensityCohorts
                     DeadTreeInt++;
 
                 if (DeadTreeInt >= cohort.Treenumber)
-                {
                     DeadTreeInt = cohort.Treenumber;
+                AddMortalityRow(mortalityRows, siteCohorts, cohort, DeadTreeInt, "Natural");
+
+                if (DeadTreeInt >= cohort.Treenumber)
+                {
                     DeadBiomass.TreesDied(siteCohorts.Site, cohort, DeadTreeInt);
                     siteCohorts.RemoveCohort(cohort, null);
                 }
@@ -194,7 +230,8 @@ namespace Landis.Library.DensityCohorts
 
         // Self thinning test
 
-        public static void SelfthinningTest(Landis.Library.DensityCohorts.SiteCohorts siteCohorts)
+        public static void SelfthinningTest(Landis.Library.DensityCohorts.SiteCohorts siteCohorts,
+                                            List<SummaryLogMortality> mortalityRows = null)
         {
             double targetRD = SiteVars.SiteRD[siteCohorts.Site] - EcoregionData.GSO4[siteCohorts.Ecoregion];
             float[] shadeArray = new float[] { 0.0f, 0.1f, 0.3f, 0.5f, 0.7f, 0.9f };
@@ -235,59 +272,73 @@ namespace Landis.Library.DensityCohorts
                 k = end;
             }
 
-            //  Cohort indices, highest mortality first
-            List<int> order = new List<int>(n);
+            //  Mortality efficiency per cohort: PEFF of its BA percentile times the shade factor.
             double[] mort = new double[n];
+            double[] rdPerTree = new double[n];
+            double[] trees = new double[n];
+            double totalRD = 0;
             for (int i = 0; i < n; i++)
             {
                 double pct = percentile[i];
                 double m = (0.84525 - (0.01074 * pct) + (0.0000002 * Math.Pow(pct, 3))) * (1 - shadeArray[allCohorts[i].Species.ShadeTolerance]);
-                mort[i] = m <= 0.0 ? 0.01 : m;
-                order.Add(i);
+                mort[i] = Math.Min(1.0, m <= 0.0 ? 0.01 : m);
+                trees[i] = allCohorts[i].Treenumber;
+                rdPerTree[i] = trees[i] > 0 ? SiteVars.CohortRD(allCohorts[i], 1) : 0.0;
+                totalRD += trees[i] * rdPerTree[i];
             }
-            order.Sort((x, y) => mort[y].CompareTo(mort[x]));
 
-            //  Dead trees per cohort; they become snags and dead biomass once thinning is done.
-            int[] deadTrees = new int[n];
-            double countRD = targetRD;
-
-            while (countRD > 0 && order.Count > 0)
+            //  One proportional pass (like FvsMortality.AllocateDensityMortality): each cohort
+            //  loses the fraction f_i = 1 - (1 - mort_i)^p of its trees, with p found by bisection
+            //  so the RD removed equals the excess over GSO4. It used to remove one tree per
+            //  random draw, which took very long with many small trees.
+            double[] fraction = new double[n];
+            if (targetRD >= totalRD)
             {
-                //  Cohorts with no trees left drop out (removed from the list after the pass,
-                //  not while looping over it).
-                List<int> emptied = null;
-                foreach (int i in order)
+                for (int i = 0; i < n; i++)
+                    fraction[i] = 1.0;
+            }
+            else
+            {
+                Func<double, double> removedRD = p =>
                 {
-                    Cohort cohort = allCohorts[i];
-                    if (cohort.Treenumber <= 0)
-                    {
-                        (emptied ?? (emptied = new List<int>())).Add(i);
-                        continue;
-                    }
-
-                    if (EcoregionData.ModelCore.GenerateUniform() < mort[i])
-                    {
-                        countRD -= computeMortalityRD(cohort, 1);
-                        cohort.ChangeTreenumber(-1);
-                        deadTrees[i]++;
-                        if (countRD <= 0)
-                            break;
-                    }
+                    double sum = 0;
+                    for (int i = 0; i < n; i++)
+                        sum += (1.0 - Math.Pow(1.0 - mort[i], p)) * trees[i] * rdPerTree[i];
+                    return sum;
+                };
+                double lo = 0, hi = 1;
+                while (removedRD(hi) < targetRD && hi < 1e6)
+                    hi *= 2;
+                for (int k = 0; k < 60; k++)
+                {
+                    double mid = 0.5 * (lo + hi);
+                    if (removedRD(mid) < targetRD) lo = mid; else hi = mid;
                 }
-                if (emptied != null)
-                    foreach (int i in emptied)
-                        order.Remove(i);
+                for (int i = 0; i < n; i++)
+                    fraction[i] = 1.0 - Math.Pow(1.0 - mort[i], hi);
             }
 
+            //  Whole trees: the fractional tree dies with probability equal to the fraction.
+            //  Dead trees become snags and dead biomass; emptied cohorts are removed.
             for (int i = 0; i < n; i++)
             {
-                if (deadTrees[i] > 0)
-                    DeadBiomass.TreesDied(siteCohorts.Site, allCohorts[i], deadTrees[i]);
-            }
-            for (int i = 0; i < n; i++)
-            {
-                if (allCohorts[i].Treenumber <= 0)
-                    siteCohorts.RemoveCohort(allCohorts[i], null);
+                Cohort cohort = allCohorts[i];
+                if (cohort.Treenumber <= 0)
+                    continue;
+                double expected = fraction[i] * cohort.Treenumber;
+                int dead = (int)Math.Floor(expected);
+                if (EcoregionData.ModelCore.GenerateUniform() < expected - dead)
+                    dead++;
+                dead = Math.Min(dead, cohort.Treenumber);
+                if (dead <= 0)
+                    continue;
+
+                AddMortalityRow(mortalityRows, siteCohorts, cohort, dead, "Competition");
+                DeadBiomass.TreesDied(siteCohorts.Site, cohort, dead);
+                if (dead >= cohort.Treenumber)
+                    siteCohorts.RemoveCohort(cohort, null);
+                else
+                    cohort.ChangeTreenumber(-dead);
             }
         }
 

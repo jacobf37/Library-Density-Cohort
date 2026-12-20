@@ -63,7 +63,7 @@ namespace Landis.Library.DensityCohorts
         private int _biomassclass;
         private float _maxdia;
         private int _maxsdi;
-        private int _totalseed;
+        private float _totalseed;
         private float _carboncoef;
         private int _snagtype;
 
@@ -77,7 +77,7 @@ namespace Landis.Library.DensityCohorts
         private static Landis.Library.Parameters.Species.AuxParm<int> biomassclass;
         private static Landis.Library.Parameters.Species.AuxParm<float> maxdia;
         private static Landis.Library.Parameters.Species.AuxParm<int> maxsdi;
-        private static Landis.Library.Parameters.Species.AuxParm<int> totalseed;
+        private static Landis.Library.Parameters.Species.AuxParm<float> totalseed;
         private static Landis.Library.Parameters.Species.AuxParm<float> carboncoef;
         private static Landis.Library.Parameters.Species.AuxParm<int> snagtype;
 
@@ -91,7 +91,7 @@ namespace Landis.Library.DensityCohorts
             biomassclass = ((Landis.Library.Parameters.Species.AuxParm<int>)(Parameter<int>)SpeciesParameters.GetParameter("biomassclass"));
             maxdia = ((Landis.Library.Parameters.Species.AuxParm<float>)(Parameter<float>)SpeciesParameters.GetParameter("maxdia"));
             maxsdi = ((Landis.Library.Parameters.Species.AuxParm<int>)(Parameter<int>)SpeciesParameters.GetParameter("maxsdi"));
-            totalseed = ((Landis.Library.Parameters.Species.AuxParm<int>)(Parameter<int>)SpeciesParameters.GetParameter("totalseed"));
+            totalseed = ((Landis.Library.Parameters.Species.AuxParm<float>)(Parameter<float>)SpeciesParameters.GetParameter("totalseed"));
             carboncoef = ((Landis.Library.Parameters.Species.AuxParm<float>)(Parameter<float>)SpeciesParameters.GetParameter("carboncoef"));
             snagtype = ((Landis.Library.Parameters.Species.AuxParm<int>)(Parameter<int>)SpeciesParameters.GetParameter("snagtype"));
             #endregion
@@ -207,7 +207,7 @@ namespace Landis.Library.DensityCohorts
             }
         }
 
-        public int TotalSeed
+        public float TotalSeed
         {
             get
             {
