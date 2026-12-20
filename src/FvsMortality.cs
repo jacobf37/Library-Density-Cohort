@@ -187,11 +187,13 @@ namespace Landis.Library.DensityCohorts
                     continue;
                 if (deadInt >= cohort.Treenumber)
                 {
+                    MortalityLog.Record(siteCohorts, cohort, cohort.Treenumber, "FvsMortality");
                     DeadBiomass.TreesDied(siteCohorts.Site, cohort, cohort.Treenumber);
                     siteCohorts.RemoveCohort(cohort, null);
                 }
                 else
                 {
+                    MortalityLog.Record(siteCohorts, cohort, deadInt, "FvsMortality");
                     DeadBiomass.TreesDied(siteCohorts.Site, cohort, deadInt);
                     cohort.ChangeTreenumber(-deadInt);
                 }

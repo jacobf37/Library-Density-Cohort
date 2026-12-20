@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Diagnostics;
@@ -57,68 +57,32 @@ namespace Landis.Library.DensityCohorts
                 RDflag = 4;
             }
 
-            //  Deaths this site step, written to Density_Mortality_Log.csv in one batch below
-            List<SummaryLogMortality> mortalityRows = SiteVars.summaryLogMortality != null ? new List<SummaryLogMortality>() : null;
 
             if (0 == RDflag || 1 == RDflag || 2 == RDflag)
             {
-                NaturalMortality(siteCohorts, 1, mortalityRows);//kill the youngest of trees
+                NaturalMortality(siteCohorts, 1);//kill the youngest of trees
             }
             else if (3 == RDflag)
             {
-                NaturalMortality(siteCohorts, 0, mortalityRows);//kill all ages of trees
+                NaturalMortality(siteCohorts, 0);//kill all ages of trees
             }
             else
             {
-                NaturalMortality(siteCohorts, 0, mortalityRows);//kill all ages of trees
+                NaturalMortality(siteCohorts, 0);//kill all ages of trees
 
                 //  Recompute RD so self-thinning only removes the excess left after NaturalMortality
                 SiteVars.TotalSiteRD(siteCohorts);
                 if (SiteVars.SiteRD[siteCohorts.Site] > GSO4)
                 {
-                    SelfthinningTest(siteCohorts, mortalityRows);
+                    SelfthinningTest(siteCohorts);
                     SiteVars.TotalSiteRD(siteCohorts);
                 }
             }
 
-            WriteMortalityRows(mortalityRows);
         }
 
-        //  Sites grow in parallel, so the shared log table is written under a lock, once per site step.
-        private static readonly object mortalityLogLock = new object();
 
-        private static void AddMortalityRow(List<SummaryLogMortality> rows, SiteCohorts siteCohorts, Landis.Library.DensityCohorts.ICohort cohort, int deadTrees, string cause)
-        {
-            if (rows == null || deadTrees <= 0)
-                return;
-            rows.Add(new SummaryLogMortality
-            {
-                Time = EcoregionData.ModelCore.CurrentTime,
-                SiteIndex = siteCohorts.Site.DataIndex,
-                EcoName = siteCohorts.Ecoregion.Name,
-                Species = cohort.Species.Name,
-                Age = cohort.Age,
-                TreeNumber = deadTrees,
-                Diameter = Math.Round(cohort.Diameter, 1),
-                MortalityCause = cause
-            });
-        }
-
-        private static void WriteMortalityRows(List<SummaryLogMortality> rows)
-        {
-            if (rows == null || rows.Count == 0)
-                return;
-            lock (mortalityLogLock)
-            {
-                SiteVars.summaryLogMortality.Clear();
-                foreach (SummaryLogMortality row in rows)
-                    SiteVars.summaryLogMortality.AddObject(row);
-                SiteVars.summaryLogMortality.WriteToFile();
-            }
-        }
-
-        public static void NaturalMortality(Landis.Library.DensityCohorts.SiteCohorts siteCohorts, int StartAge,
-                                            List<SummaryLogMortality> mortalityRows = null)
+        public static void NaturalMortality(Landis.Library.DensityCohorts.SiteCohorts siteCohorts, int StartAge)
         {
             //  StartAge 0 kills trees in all cohorts; otherwise only cohorts no older than
             //  StartAge succession timesteps (the youngest trees).
@@ -159,7 +123,7 @@ namespace Landis.Library.DensityCohorts
 
                 if (DeadTreeInt >= cohort.Treenumber)
                     DeadTreeInt = cohort.Treenumber;
-                AddMortalityRow(mortalityRows, siteCohorts, cohort, DeadTreeInt, "Natural");
+                MortalityLog.Record(siteCohorts, cohort, DeadTreeInt, "Natural");
 
                 if (DeadTreeInt >= cohort.Treenumber)
                 {
@@ -177,61 +141,10 @@ namespace Landis.Library.DensityCohorts
         }
         //====NaturalMortality()====================================================================================================
 
-        public static void Selfthinning(Landis.Library.DensityCohorts.SiteCohorts siteCohorts)
-        {
-            double targetRD = SiteVars.SiteRD[siteCohorts.Site] - EcoregionData.GSO4[siteCohorts.Ecoregion];
-            double qmd = siteCohorts.siteQMD;
-            float[] shadeArray = new float[] { 0.0f, 0.1f, 0.3f, 0.5f, 0.7f, 0.9f }; 
-            //SortedList<double, Landis.Library.DensityCohorts.ICohort> cohortMortality = new SortedList<double, Library.DensityCohorts.ICohort>();
-            SortedDictionary<int, double> cohortMortality = new SortedDictionary<int, double>();
-
-            for (int i = 0; i < siteCohorts.AllCohorts.Count; i++)
-            {
-                double reldia = siteCohorts.AllCohorts[i].Diameter / qmd;
-                double mort = (0.84525 - (0.01074 * reldia) + (0.0000002 * Math.Pow(reldia, 3))) * (1 - shadeArray[siteCohorts.AllCohorts[i].Species.ShadeTolerance]);
-                cohortMortality.Add(i, mort);
-            }
-
-
-            var sortedDict = from entry in cohortMortality orderby entry.Value descending select entry;
-            var sortedMortality = sortedDict.ToDictionary(pair => pair.Key, pair => pair.Value);
-
-            double countRD = targetRD;
-            
-            foreach (KeyValuePair<int, double> item in sortedMortality)
-            {
-                int deadTrees = (int)Math.Round(item.Value * siteCohorts.AllCohorts[item.Key].Treenumber);
-                float deadRD = computeMortalityRD(siteCohorts.AllCohorts[item.Key], deadTrees);
-                
-                if (deadTrees > 0)
-                {
-                    SiteVars.summaryLogMortality.Clear();
-                    SummaryLogMortality slm = new SummaryLogMortality();
-
-                    slm.Time = EcoregionData.ModelCore.CurrentTime;
-                    slm.SiteIndex = siteCohorts.Site.DataIndex;
-                    slm.EcoName = siteCohorts.Ecoregion.Name;
-                    slm.Species = siteCohorts.AllCohorts[item.Key].Species.Name;
-                    slm.Age = siteCohorts.AllCohorts[item.Key].Age;
-                    slm.TreeNumber = deadTrees;
-                    slm.Diameter = Math.Round(siteCohorts.AllCohorts[item.Key].Diameter, 1);
-                    slm.MortalityCause = "Competition";
-
-                    SiteVars.summaryLogMortality.AddObject(slm);
-                    SiteVars.summaryLogMortality.WriteToFile();
-                }
-
-                siteCohorts.AllCohorts[item.Key].ChangeTreenumber(-deadTrees);
-                countRD -= deadRD;
-                if (countRD < 0) break;
-            }
-            
-        }
 
         // Self thinning test
 
-        public static void SelfthinningTest(Landis.Library.DensityCohorts.SiteCohorts siteCohorts,
-                                            List<SummaryLogMortality> mortalityRows = null)
+        public static void SelfthinningTest(Landis.Library.DensityCohorts.SiteCohorts siteCohorts)
         {
             double targetRD = SiteVars.SiteRD[siteCohorts.Site] - EcoregionData.GSO4[siteCohorts.Ecoregion];
             float[] shadeArray = new float[] { 0.0f, 0.1f, 0.3f, 0.5f, 0.7f, 0.9f };
@@ -333,7 +246,7 @@ namespace Landis.Library.DensityCohorts
                 if (dead <= 0)
                     continue;
 
-                AddMortalityRow(mortalityRows, siteCohorts, cohort, dead, "Competition");
+                MortalityLog.Record(siteCohorts, cohort, dead, "Competition");
                 DeadBiomass.TreesDied(siteCohorts.Site, cohort, dead);
                 if (dead >= cohort.Treenumber)
                     siteCohorts.RemoveCohort(cohort, null);
