@@ -18,7 +18,6 @@ namespace Landis.Library.DensityCohorts
     public static class SiteVars
     {
         private static ISiteVar<float> siteRD;
-        private static ISiteVar<Landis.Library.DensityCohorts.SiteCohorts> sitecohorts;
 
         public static MetadataTable<SummaryLogMortality> summaryLogMortality;
 

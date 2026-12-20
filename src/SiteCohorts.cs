@@ -42,7 +42,6 @@ namespace Landis.Library.DensityCohorts
         //private static int CohortBinSize;
 
         //--------------------------Snags--------------------------
-        private static ISiteVar<SiteSnagCohorts> sitesnagcohorts;
         //---------------------------------------------------------------------
 
         /// <summary>
@@ -582,7 +581,7 @@ namespace Landis.Library.DensityCohorts
                     //int _reduction = disturbance.ReduceOrKillMarkedCohort(biocohort);
                     // Disturbances return reduction in aboveground biomass
                     int _reduction = disturbance.ReduceOrKillMarkedCohort(cohort);
-                    double reductionProp = (double)_reduction / (double)cohort.Biomass;
+                    double reductionProp = (double)_reduction / Math.Max((double)cohort.Biomass, 1);
                     int treeRemoval = (int)Math.Round(cohort.Treenumber * reductionProp);
                     reduction.Add(treeRemoval);
                     if (reduction[reduction.Count() - 1] >= cohort.Treenumber)  //Compare to existing number of trees
@@ -754,9 +753,26 @@ namespace Landis.Library.DensityCohorts
                 AgeOnlyDisturbanceEvent(this, new DisturbanceEventArgs(disturbance.CurrentSite,
                                                                        disturbance.Type));
 
-
-            //JSF - FIXME
-
+            //  As the density version: the disturbance marks cohorts by index in each species'
+            //  cohorts (a view of the site's own list, so indices match), then the marked
+            //  cohorts die. This used to be empty, so age-only species disturbances removed nothing.
+            List<Cohort> toRemove = new List<Cohort>();
+            AgeCohort.SpeciesCohortBoolArray isDamaged = new AgeCohort.SpeciesCohortBoolArray();
+            foreach (ISpecies spc in cohorts.Keys)
+            {
+                Landis.Library.DensityCohorts.SpeciesCohorts speciesCohorts = GetSpeciesCohort(cohorts[spc]);
+                isDamaged.SetAllFalse(speciesCohorts.Count);
+                disturbance.MarkCohortsForDeath(speciesCohorts, isDamaged);
+                for (int c = 0; c < isDamaged.Count; c++)
+                    if (isDamaged[c])
+                        toRemove.Add(cohorts[spc][c]);
+            }
+            foreach (Cohort cohort in toRemove)
+            {
+                DisturbanceKilled(cohort, cohort.Treenumber, disturbance.Type);
+                Landis.Library.DensityCohorts.Cohort.KilledByAgeOnlyDisturbance(disturbance, cohort, disturbance.CurrentSite, disturbance.Type);
+                RemoveCohort(cohort, disturbance.Type);
+            }
         }
 
         //---------------------------------------------------------------------

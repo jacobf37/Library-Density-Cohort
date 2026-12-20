@@ -11,7 +11,6 @@ namespace Landis.Library.DensityCohorts
     public class DiameterInputs
     {
         private static Dictionary<string,Dictionary<string, IDiameterInputRecord>> allData;
-        private static IDiameterInputRecord timestepData;
 
         public DiameterInputs()
         {

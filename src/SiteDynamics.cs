@@ -21,7 +21,6 @@ namespace Landis.Library.DensityCohorts
         private List<int> SpecIndexArray = new List<int>();
         private List<int> AgeIndexArray = new List<int>();
 
-        private static Library.SnagCohorts.Dataset snagSpeciesDataset;
         public static void siteSuccession(Landis.Library.DensityCohorts.SiteCohorts siteCohorts)
         {
             //List<ISpeciesDensity> speciesDensity = SpeciesParameters.SpeciesDensity.AllSpecies;

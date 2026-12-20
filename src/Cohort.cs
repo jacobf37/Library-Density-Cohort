@@ -20,8 +20,6 @@ namespace Landis.Library.DensityCohorts
         private ISpecies species;
         private ISpeciesDensity speciesDensity;
         private CohortData data;
-        private ushort age;
-        private int treenumber;
         private bool firstYear;
         private float diameter;
         public static IEcoregion ecoregion;

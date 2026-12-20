@@ -20,8 +20,6 @@ namespace Landis.Library.DensityCohorts
         #endregion
 
         #region private static variables
-        private static bool wythers;
-        private static bool dtemp;
 
         private static Dictionary<IEcoregion, IEcoregionData> AllEcoregions;
         private static Landis.Library.Parameters.Ecoregions.AuxParm<float> latitude;
