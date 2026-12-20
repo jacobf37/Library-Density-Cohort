@@ -808,12 +808,57 @@ namespace Landis.Library.DensityCohorts
         /// Records trees of a cohort killed by a disturbance and, unless it is a harvest,
         /// sends them to the snag and dead pools. Call before the cohort is reduced or removed.
         /// </summary>
+        //  Trees killed by disturbances since the last reproduction, per species: stems of
+        //  sprout age (for resprouting) and mature stems (for serotiny). Null until a kill.
+        private Dictionary<ISpecies, long> killedSproutStems;
+        private Dictionary<ISpecies, long> killedMatureStems;
+
+        private static void AddKilled(ref Dictionary<ISpecies, long> killed, ISpecies species, int trees)
+        {
+            if (killed == null)
+                killed = new Dictionary<ISpecies, long>();
+            long n;
+            killed.TryGetValue(species, out n);
+            killed[species] = n + trees;
+        }
+
+        private static int GetKilled(Dictionary<ISpecies, long> killed, ISpecies species)
+        {
+            long n;
+            if (killed == null || !killed.TryGetValue(species, out n))
+                return 0;
+            return (int)Math.Min(n, int.MaxValue);
+        }
+
+        /// <summary>Trees of a species in sprout-age cohorts killed by disturbances since the last reproduction.</summary>
+        public int KilledSproutStems(ISpecies species) { return GetKilled(killedSproutStems, species); }
+
+        /// <summary>Mature trees of a species killed by disturbances since the last reproduction.</summary>
+        public int KilledMatureStems(ISpecies species) { return GetKilled(killedMatureStems, species); }
+
+        /// <summary>Forgets the disturbance kills, after reproduction has used them.</summary>
+        public void ClearDisturbanceKills()
+        {
+            killedSproutStems = null;
+            killedMatureStems = null;
+        }
+
         private void DisturbanceKilled(ICohort cohort, int deadTrees, ExtensionType disturbanceType)
         {
             deadTrees = Math.Min(deadTrees, cohort.Treenumber);
             if (deadTrees <= 0)
                 return;
             MortalityLog.Record(this, cohort, deadTrees, MortalityLog.DisturbanceCause(disturbanceType));
+            //  Stems available for post-disturbance regeneration (any typed disturbance, harvest
+            //  included, as the death event sends all of them to Reproduction)
+            if (disturbanceType != null)
+            {
+                ISpecies species = cohort.Species;
+                if (species.MinSproutAge <= cohort.Age && cohort.Age <= species.MaxSproutAge)
+                    AddKilled(ref killedSproutStems, species, deadTrees);
+                if (cohort.Age >= species.Maturity)
+                    AddKilled(ref killedMatureStems, species, deadTrees);
+            }
             if (DisturbanceMakesSnags(disturbanceType))
                 DeadBiomass.TreesDied(Site, cohort, deadTrees);
         }
