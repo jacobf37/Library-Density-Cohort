@@ -257,6 +257,33 @@ namespace Landis.Library.DensityCohorts
         //---------------------------------------------------------------------
 
         /// <summary>
+        /// Leaves harvest slash on a site: a fraction of the foliage (to litter) and of the
+        /// branch and top biomass (to FWD) of trees cut from a cohort. The stems leave the
+        /// site. Does nothing without dead biomass parameters.
+        /// </summary>
+        /// <returns>The slash biomass added (g m-2).</returns>
+        public static double AddHarvestSlash(ActiveSite site, ICohort cohort, int cutTrees, double fraction)
+        {
+            if (!Enabled || cutTrees <= 0 || fraction <= 0)
+                return 0;
+            fraction = Math.Min(fraction, 1.0);
+
+            ISpeciesDensity species = SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index];
+            double cellArea = Math.Pow(EcoregionData.ModelCore.CellLength, 2);
+            double leafB, stemB, branchB;
+            Partition(species.BiomassClass, cohort.Diameter, cutTrees, cellArea,
+                      out leafB, out stemB, out branchB);
+
+            double leafSlash = leafB * fraction;
+            double branchSlash = branchB * fraction;
+            SiteVars.LitterFuels[site] += leafSlash;
+            SiteVars.FWDFuels[site] += branchSlash;
+            return leafSlash + branchSlash;
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
         /// The woody biomass (g m-2) of one initial snag of a snag species
         /// and diameter (cm).  Its foliage is taken to have fallen already.
         /// </summary>

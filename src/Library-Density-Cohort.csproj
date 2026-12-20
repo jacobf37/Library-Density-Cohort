@@ -37,6 +37,12 @@
 		<Reference Include="Landis.Library.BiomassCohorts-v3">
 			<HintPath>..\..\Support-Library-Dlls-v7\Landis.Library.BiomassCohorts-v3.dll</HintPath>
 		</Reference>
+		<!-- BiomassCohorts-v4 under its own alias, so density cohorts can also serve
+		     extensions built against it (see BiomassCohortsV4.cs) -->
+		<Reference Include="Landis.Library.BiomassCohorts-v4">
+			<HintPath>..\..\Support-Library-Dlls-v7\Landis.Library.BiomassCohorts-v4.dll</HintPath>
+			<Aliases>BCv4</Aliases>
+		</Reference>
 		<Reference Include="Landis.Library.Climate-v4">
 			<HintPath>..\..\Support-Library-Dlls-v7\Landis.Library.Climate-v4.4.dll</HintPath>
 		</Reference>

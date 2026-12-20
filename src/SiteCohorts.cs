@@ -541,10 +541,12 @@ namespace Landis.Library.DensityCohorts
                     // Disturbances return reduction in aboveground biomass
                     int _reduction = disturbance.ReduceOrKillMarkedCohort(cohort);
 
-                    double reductionProp = (double)_reduction / Math.Max((double)cohort.Biomass, 1);
+                    int cohortBiomass = cohort.Biomass;
+                    double reductionProp = (double)_reduction / Math.Max((double)cohortBiomass, 1);
                     int treeRemoval = (int)Math.Round(cohort.Treenumber * reductionProp);
-                    reduction.Add(treeRemoval);
-                    if (reduction[reduction.Count() - 1] >= cohort.Treenumber)  //Compare to existing number of trees
+                    //  The Biomass Cohort interface returns biomass removed (g/m2), not trees
+                    reduction.Add(Math.Min(Math.Max(_reduction, 0), cohortBiomass));
+                    if (treeRemoval >= cohort.Treenumber)  //Compare to existing number of trees
                     {
                         DisturbanceKilled(cohort, cohort.Treenumber, disturbance.Type);
                         ToRemove.Add((Cohort)cohort);
@@ -587,10 +589,12 @@ namespace Landis.Library.DensityCohorts
                     //int _reduction = disturbance.ReduceOrKillMarkedCohort(biocohort);
                     // Disturbances return reduction in aboveground biomass
                     int _reduction = disturbance.ReduceOrKillMarkedCohort(cohort);
-                    double reductionProp = (double)_reduction / Math.Max((double)cohort.Biomass, 1);
+                    int cohortBiomass = cohort.Biomass;
+                    double reductionProp = (double)_reduction / Math.Max((double)cohortBiomass, 1);
                     int treeRemoval = (int)Math.Round(cohort.Treenumber * reductionProp);
-                    reduction.Add(treeRemoval);
-                    if (reduction[reduction.Count() - 1] >= cohort.Treenumber)  //Compare to existing number of trees
+                    //  The Biomass Cohort interface returns biomass removed (g/m2), not trees
+                    reduction.Add(Math.Min(Math.Max(_reduction, 0), cohortBiomass));
+                    if (treeRemoval >= cohort.Treenumber)  //Compare to existing number of trees
                     {
                         DisturbanceKilled(cohort, cohort.Treenumber, disturbance.Type);
                         ToRemove.Add((Cohort)cohort);
@@ -941,6 +945,22 @@ namespace Landis.Library.DensityCohorts
                 return;
             }
             cohorts.Add(newCohort.Species, new List<Cohort>(new Cohort[] { newCohort }));
+        }
+
+        /// <summary>
+        /// The site's own list of a species' cohorts (not a copy), or null if the species has
+        /// none. Change cohorts through disturbances, not by editing the list.
+        /// </summary>
+        public List<Cohort> CohortList(ISpecies species)
+        {
+            List<Cohort> list;
+            return cohorts.TryGetValue(species, out list) ? list : null;
+        }
+
+        /// <summary>The species that have cohorts at the site.</summary>
+        public IEnumerable<ISpecies> SpeciesWithCohorts
+        {
+            get { return cohorts.Keys; }
         }
 
         Landis.Library.DensityCohorts.SpeciesCohorts GetSpeciesCohort(List<Cohort> cohorts)
