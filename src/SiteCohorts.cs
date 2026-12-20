@@ -338,6 +338,12 @@ namespace Landis.Library.DensityCohorts
             //    }
             //}
 
+
+            //  With the establishment density cap on, establishment (and the shade check) must see
+            //  RD after this step's mortality, self-thinning and aging; siteSuccession only
+            //  recomputes it when the site was above GSO4.
+            if (EstablishmentDensityCap.Enabled)
+                SiteVars.TotalSiteRD(this);
             bool success = true;
 
             return success;
