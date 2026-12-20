@@ -833,7 +833,7 @@ namespace Landis.Library.DensityCohorts
         /// <summary>Trees of a species in sprout-age cohorts killed by disturbances since the last reproduction.</summary>
         public int KilledSproutStems(ISpecies species) { return GetKilled(killedSproutStems, species); }
 
-        /// <summary>Mature trees of a species killed by disturbances since the last reproduction.</summary>
+        /// <summary>Mature trees of a species killed by fire since the last reproduction (part of the serotinous seed source).</summary>
         public int KilledMatureStems(ISpecies species) { return GetKilled(killedMatureStems, species); }
 
         /// <summary>Forgets the disturbance kills, after reproduction has used them.</summary>
@@ -856,7 +856,7 @@ namespace Landis.Library.DensityCohorts
                 ISpecies species = cohort.Species;
                 if (species.MinSproutAge <= cohort.Age && cohort.Age <= species.MaxSproutAge)
                     AddKilled(ref killedSproutStems, species, deadTrees);
-                if (cohort.Age >= species.Maturity)
+                if (cohort.Age >= species.Maturity && disturbanceType.IsMemberOf("disturbance:fire"))
                     AddKilled(ref killedMatureStems, species, deadTrees);
             }
             if (DisturbanceMakesSnags(disturbanceType))
