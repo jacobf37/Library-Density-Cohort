@@ -49,7 +49,8 @@ namespace Landis.Library.DensityCohorts
             try
             {
                 allData = Landis.Data.Load<Dictionary<string,Dictionary<string, IDiameterInputRecord>>>(filename, parser);
-                lookupCache = null;
+                //  Built here rather than on first use, so lookups never create it concurrently
+                lookupCache = new float[EcoregionData.ModelCore.Ecoregions.Count][][];
             }
             catch (FileNotFoundException)
             {

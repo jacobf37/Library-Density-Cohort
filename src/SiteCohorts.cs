@@ -1,4 +1,4 @@
-﻿//  Copyright ...
+//  Copyright ...
 //  Authors:  Arjan de Bruijn
 
 using Landis.Utilities;
@@ -492,6 +492,7 @@ namespace Landis.Library.DensityCohorts
                     if (reduction[reduction.Count() - 1] >= cohort.Treenumber)  //Compare to aboveground biomass
                     {
 
+                        DisturbanceKilled(cohort, cohort.Treenumber, disturbance.Type);
                         ToRemove.Add((Cohort) cohort);
                         // Edited by BRM - 090115
                     }
@@ -499,6 +500,7 @@ namespace Landis.Library.DensityCohorts
                     {
                         //FIXME compute treenumber reduction from disturbance reduction
                         //Proportion of aboveground biomass
+                        DisturbanceKilled(cohort, treeRemoval, disturbance.Type);
                         cohort.ChangeTreenumber(-treeRemoval);  // Reduction applies to all biomass
                     }
                     
@@ -539,6 +541,7 @@ namespace Landis.Library.DensityCohorts
                     reduction.Add(treeRemoval);
                     if (reduction[reduction.Count() - 1] >= cohort.Treenumber)  //Compare to existing number of trees
                     {
+                        DisturbanceKilled(cohort, cohort.Treenumber, disturbance.Type);
                         ToRemove.Add((Cohort)cohort);
                         // Edited by BRM - 090115
                     }
@@ -546,6 +549,7 @@ namespace Landis.Library.DensityCohorts
                     {
                         //FIXME compute treenumber reduction from disturbance reduction
                         //Proportion of aboveground biomass
+                        DisturbanceKilled(cohort, treeRemoval, disturbance.Type);
                         cohort.ChangeTreenumber(-treeRemoval);  // Reduction applies to all biomass
                     }
                     //
@@ -583,6 +587,7 @@ namespace Landis.Library.DensityCohorts
                     reduction.Add(treeRemoval);
                     if (reduction[reduction.Count() - 1] >= cohort.Treenumber)  //Compare to existing number of trees
                     {
+                        DisturbanceKilled(cohort, cohort.Treenumber, disturbance.Type);
                         ToRemove.Add((Cohort)cohort);
                         // Edited by BRM - 090115
                     }
@@ -590,6 +595,7 @@ namespace Landis.Library.DensityCohorts
                     {
                         //FIXME compute treenumber reduction from disturbance reduction
                         //Proportion of aboveground biomass
+                        DisturbanceKilled(cohort, treeRemoval, disturbance.Type);
                         cohort.ChangeTreenumber(-treeRemoval);  // Reduction applies to all biomass
                     }
                     //
@@ -724,6 +730,7 @@ namespace Landis.Library.DensityCohorts
             }
             foreach (Cohort cohort in ToRemove)
             {
+                DisturbanceKilled(cohort, cohort.Treenumber, disturbance.Type);
                 Landis.Library.DensityCohorts.Cohort.KilledByAgeOnlyDisturbance(disturbance, cohort, disturbance.CurrentSite, disturbance.Type);
                 RemoveCohort(cohort, disturbance.Type);
             }
@@ -760,6 +767,34 @@ namespace Landis.Library.DensityCohorts
         public static event DisturbanceEventHandler AgeOnlyDisturbanceEvent;
 
         //---------------------------------------------------------------------
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// True when trees a disturbance kills become snags and dead biomass: every
+        /// disturbance (fire, wind, insects, ...) except harvest and land-use removals,
+        /// which take the trees off the site. A disturbance with no type makes none.
+        /// </summary>
+        public static bool DisturbanceMakesSnags(ExtensionType disturbanceType)
+        {
+            return disturbanceType != null
+                && !disturbanceType.IsMemberOf("disturbance:harvest")
+                && !disturbanceType.IsMemberOf("disturbance:land use");
+        }
+
+        /// <summary>
+        /// Records trees of a cohort killed by a disturbance and, unless it is a harvest,
+        /// sends them to the snag and dead pools. Call before the cohort is reduced or removed.
+        /// </summary>
+        private void DisturbanceKilled(ICohort cohort, int deadTrees, ExtensionType disturbanceType)
+        {
+            deadTrees = Math.Min(deadTrees, cohort.Treenumber);
+            if (deadTrees <= 0)
+                return;
+            MortalityLog.Record(this, cohort, deadTrees, MortalityLog.DisturbanceCause(disturbanceType));
+            if (DisturbanceMakesSnags(disturbanceType))
+                DeadBiomass.TreesDied(Site, cohort, deadTrees);
+        }
 
         public void RemoveCohort(Cohort cohort, ExtensionType disturbanceType)
         {
@@ -802,6 +837,12 @@ namespace Landis.Library.DensityCohorts
 
         public void AddNewCohort(Cohort newCohort)
         {
+            newCohort.SiteEcoregion = this.Ecoregion;
+            AddNewCohortToList(newCohort);
+        }
+
+        private void AddNewCohortToList(Cohort newCohort)
+        {
             List<Cohort> speciesCohorts;
             if (cohorts.TryGetValue(newCohort.Species, out speciesCohorts))
             {
@@ -837,22 +878,10 @@ namespace Landis.Library.DensityCohorts
 
         Landis.Library.DensityCohorts.SpeciesCohorts GetSpeciesCohort(List<Cohort> cohorts)
         {
-            Landis.Library.DensityCohorts.SpeciesCohorts spc = new Library.DensityCohorts.SpeciesCohorts(cohorts[0].Species, cohorts[0].Age, cohorts[0].Treenumber, this.Ecoregion);
-
-            for (int c = 1; c < cohorts.Count; c++)
-            {
-                spc.AddNewCohort(cohorts[c].Age, cohorts[c].Treenumber, this.Ecoregion);
-            }
-
-            //  Pass grown diameters to the copies that other extensions see
-            if (DiameterGrowth.Enabled)
-            {
-                for (int c = 0; c < cohorts.Count; c++)
-                    spc.SetDiameter(c, cohorts[c].Data.Diameter);
-            }
-
-            spc.UpdateDiameterAndBiomass(this.Ecoregion);
-            return spc;
+            //  A view of the site's own list: no copies, and diameters and biomass are the
+            //  cohorts' own. It used to build a copy, with diameters and biomass recomputed,
+            //  on every indexer call and enumeration.
+            return new Library.DensityCohorts.SpeciesCohorts(cohorts[0].Species, cohorts);
         }
         
  

@@ -26,6 +26,15 @@ namespace Landis.Library.DensityCohorts
         private float diameter;
         public static IEcoregion ecoregion;
         public static ActiveSite site;
+        //  The ecoregion of the site this cohort is on, set when it is added to a SiteCohorts.
+        //  Used for table diameters, so they do not depend on the static current-site ecoregion.
+        private IEcoregion siteEcoregion;
+
+        public IEcoregion SiteEcoregion
+        {
+            get { return siteEcoregion; }
+            internal set { siteEcoregion = value; }
+        }
         
         //---------------------------------------------------------------------
 
@@ -83,7 +92,7 @@ namespace Landis.Library.DensityCohorts
                 //  to the table, using the static current-site ecoregion.
                 if (data.Diameter > 0)
                     return data.Diameter;
-                return DiameterInputs.Lookup(ecoregion, species, Age);
+                return DiameterInputs.Lookup(siteEcoregion ?? ecoregion, species, Age);
             }
         }
 
@@ -95,7 +104,7 @@ namespace Landis.Library.DensityCohorts
         {
         
                 //FIXME - this seems to be working
-            float diameter = DiameterInputs.Lookup(ecoregion, species, Age);
+            float diameter = DiameterInputs.Lookup(siteEcoregion ?? ecoregion, species, Age);
             return diameter;
             
         }
@@ -251,6 +260,7 @@ namespace Landis.Library.DensityCohorts
             this.diameter = cohort.Diameter;
             this.data.Diameter = cohort.Data.Diameter;
             this.data.Biomass = cohort.Biomass;
+            this.siteEcoregion = cohort.siteEcoregion;
         }
 
         //---------------------------------------------------------------------
@@ -260,7 +270,8 @@ namespace Landis.Library.DensityCohorts
             //InitializeSubLayers();
             this.species = (ISpecies) species;
             this.speciesDensity = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index];
-            ecoregion = siteEcoregion;
+            this.siteEcoregion = siteEcoregion;
+            IEcoregion ecoregion = siteEcoregion;   // was the static field, which changed the current-site ecoregion for every cohort
             this.data.Age = age;
             this.data.Treenumber = treenumber;
             if (ecoregion.Active)
@@ -299,13 +310,14 @@ namespace Landis.Library.DensityCohorts
                 data.Age = newAge;
             }
 
-            if (ecoregion.Active)
+            IEcoregion eco = siteEcoregion ?? ecoregion;
+            if (eco.Active)
             {
                 //  With dynamic diameter growth the diameter is state, grown by DiameterGrowth;
                 //  only the age-diameter table mode resets it from the new age.
                 float diameter = (DiameterGrowth.Enabled && data.Diameter > 0)
                     ? data.Diameter
-                    : DiameterInputs.Lookup(ecoregion, species, Age);
+                    : DiameterInputs.Lookup(eco, species, Age);
                 this.data.Diameter = diameter;
                 //FIXME ---- JSF
                 //ISpeciesDensity speciesdensity = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index];

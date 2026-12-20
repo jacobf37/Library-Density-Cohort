@@ -32,13 +32,42 @@ namespace Landis.Library.DensityCohorts
 
         //  Cohort data is in oldest to youngest order.
         private List<CohortData> cohortData;
+
+        //  A view of a site's own cohort list (SiteCohorts.GetSpeciesCohort). Reading it makes
+        //  no copies; the first change (AddNewCohort, MarkCohorts, ...) copies the cohorts into
+        //  cohortData and works on that copy, as these objects always did.
+        private List<Cohort> live;
+
+        internal SpeciesCohorts(ISpecies species, List<Cohort> siteCohorts)
+        {
+            this.species = species;
+            this.live = siteCohorts;
+        }
+
+        private void Materialize()
+        {
+            if (live == null)
+                return;
+            cohortData = new List<CohortData>(live.Count);
+            isMaturePresent = false;
+            foreach (Cohort cohort in live)
+            {
+                CohortData data = new CohortData(cohort.Age, cohort.Treenumber);
+                data.Diameter = cohort.Diameter;
+                data.Biomass = cohort.Biomass;
+                cohortData.Add(data);
+                if (cohort.Age >= species.Maturity)
+                    isMaturePresent = true;
+            }
+            live = null;
+        }
         //private List<Landis.Library.BiomassCohorts.CohortData> biocohortData;
         //---------------------------------------------------------------------
 
         public int Count
         {
             get {
-                return cohortData.Count;
+                return live != null ? live.Count : cohortData.Count;
             }
         }
 
@@ -48,7 +77,7 @@ namespace Landis.Library.DensityCohorts
         {
             get
             {
-                return cohortData.Sum(o => o.Biomass);
+                return live != null ? live.Sum(o => o.Biomass) : cohortData.Sum(o => o.Biomass);
             }
         }
 
@@ -66,6 +95,8 @@ namespace Landis.Library.DensityCohorts
         public bool IsMaturePresent
         {
             get {
+                if (live != null)
+                    return live.Any(o => o.Age >= species.Maturity);
                 return isMaturePresent;
             }
         }
@@ -75,6 +106,8 @@ namespace Landis.Library.DensityCohorts
         public ICohort this[int index]
         {
             get {
+                if (live != null)
+                    return live[index];
                 return new Cohort(species, cohortData[index]);
             }
         }
@@ -87,6 +120,7 @@ namespace Landis.Library.DensityCohorts
         public OldToYoungIterator OldToYoung
         {
             get {
+                Materialize();
                 return new OldToYoungIterator(this);
             }
         }
@@ -149,6 +183,7 @@ namespace Landis.Library.DensityCohorts
         /// </summary>
         public SpeciesCohorts Clone()
         {
+            Materialize();
             SpeciesCohorts clone = new SpeciesCohorts(this.species);
             clone.cohortData = new List<CohortData>(this.cohortData);
             clone.isMaturePresent = this.isMaturePresent;
@@ -177,6 +212,7 @@ namespace Landis.Library.DensityCohorts
         {
             //  Diameter and biomass are filled in by UpdateDiameterAndBiomass. (A full Cohort used
             //  to be built here, with a table lookup and biomass, and then thrown away.)
+            Materialize();
             this.cohortData.Add(new CohortData(age, initialTrees));
         }
 
@@ -187,6 +223,7 @@ namespace Landis.Library.DensityCohorts
         /// </summary>
         public void AddNewCohort(ushort age, int initialTrees)
         {
+            Materialize();
             this.cohortData.Add(new CohortData(age, initialTrees));
         }
 
@@ -201,6 +238,7 @@ namespace Landis.Library.DensityCohorts
         /// </summary>
         public void SetDiameter(int index, float diameter)
         {
+            Materialize();
             CohortData data = cohortData[index];
             data.Diameter = diameter;
             cohortData[index] = data;
@@ -210,6 +248,8 @@ namespace Landis.Library.DensityCohorts
 
         public int GetAge(int index)
         {
+            if (live != null)
+                return live[index].Age;
             return cohortData[index].Age;
         }
 
@@ -234,6 +274,7 @@ namespace Landis.Library.DensityCohorts
         {
             //  Work from the end of cohort data since the array is in old-to-
             //  young order.
+            Materialize();
             int youngCount = 0;
             int totalTrees = 0;
             for (int i = cohortData.Count - 1; i >= 0; i--) {
@@ -283,6 +324,7 @@ namespace Landis.Library.DensityCohorts
         public int GrowCohort(int        index,
                               ActiveSite site)
         {
+            Materialize();
             Debug.Assert(0 <= index && index <= cohortData.Count);
             Debug.Assert(site != null);
 
@@ -353,6 +395,7 @@ namespace Landis.Library.DensityCohorts
         /// </remarks>
         public void UpdateMaturePresent()
         {
+            Materialize();
             isMaturePresent = false;
             for (int i = 0; i < cohortData.Count; i++) {
                 if (cohortData[i].Age >= species.Maturity) {
@@ -369,6 +412,7 @@ namespace Landis.Library.DensityCohorts
         /// </remarks>
         public void UpdateDiameterAndBiomass(IEcoregion ecoregion)
         {
+            Materialize();
             for (int i = 0; i < cohortData.Count; i++)
             {
                 //  A diameter already set by DiameterGrowth is kept; otherwise use the age-diameter table.
@@ -400,6 +444,7 @@ namespace Landis.Library.DensityCohorts
         /// </returns>
         public int MarkCohorts(IDisturbance disturbance)
         {
+            Materialize();
             //  Go backwards through list of cohort data, so the removal of an
             //  item doesn't mess up the loop.
             isMaturePresent = false;
@@ -450,6 +495,7 @@ namespace Landis.Library.DensityCohorts
         /// </returns>
         public int MarkCohorts(AgeOnlyCohorts.ISpeciesCohortsDisturbance disturbance)
         {
+            Materialize();
             isSpeciesCohortDamaged.SetAllFalse(Count);
             disturbance.MarkCohortsForDeath(this, isSpeciesCohortDamaged);
 
@@ -477,6 +523,12 @@ namespace Landis.Library.DensityCohorts
         IEnumerator<Landis.Library.DensityCohorts.ICohort> IEnumerable<Landis.Library.DensityCohorts.ICohort>.GetEnumerator()
         {
             //Console.Out.WriteLine("Itor 1");
+            if (live != null)
+            {
+                for (int i = 0; i < live.Count; i++)  // by index: a removal while enumerating does not throw
+                    yield return live[i];
+                yield break;
+            }
             foreach (CohortData data in cohortData)
                 yield return new Cohort(species, data);
         }
@@ -494,6 +546,12 @@ namespace Landis.Library.DensityCohorts
         IEnumerator<Landis.Library.AgeOnlyCohorts.ICohort> IEnumerable<Landis.Library.AgeOnlyCohorts.ICohort>.GetEnumerator()
         {
             //Console.Out.WriteLine("Itor 3");
+            if (live != null)
+            {
+                for (int i = 0; i < live.Count; i++)  // by index: a removal while enumerating does not throw
+                    yield return new Landis.Library.AgeOnlyCohorts.Cohort(species, live[i].Age);
+                yield break;
+            }
             foreach (CohortData data in cohortData)
                 yield return new Landis.Library.AgeOnlyCohorts.Cohort(species, data.Age);
         }
@@ -503,6 +561,12 @@ namespace Landis.Library.DensityCohorts
         IEnumerator<Landis.Library.BiomassCohorts.ICohort> IEnumerable<Landis.Library.BiomassCohorts.ICohort>.GetEnumerator()
         {
             //Console.Out.WriteLine("Itor 4");
+            if (live != null)
+            {
+                for (int i = 0; i < live.Count; i++)  // by index: a removal while enumerating does not throw
+                    yield return new Landis.Library.BiomassCohorts.Cohort(species, live[i].Age, live[i].Biomass);
+                yield break;
+            }
             foreach (CohortData data in cohortData)
             {
                // FIXME this is using treenumber instead of biomass
