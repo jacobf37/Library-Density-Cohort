@@ -30,6 +30,11 @@ namespace Landis.Library.DensityCohorts
         public static ISiteVar<double> cwd2Pool;
         public static ISiteVar<double> cwd3Pool;
 
+        /// <summary>Biomass (g m-2) consumed by fire this year: litter, FWD and killed foliage.</summary>
+        public static ISiteVar<double> FlamingConsumption;
+        /// <summary>Biomass (g m-2) consumed by fire this year: CWD and snag wood.</summary>
+        public static ISiteVar<double> SmolderConsumption;
+
         public static void Initialize()
         {
             siteRD = EcoregionData.ModelCore.Landscape.NewSiteVar<float>();
@@ -50,6 +55,11 @@ namespace Landis.Library.DensityCohorts
             EcoregionData.ModelCore.RegisterSiteVar(cwd1Pool, "Succession.CWD1_Pool");
             EcoregionData.ModelCore.RegisterSiteVar(cwd2Pool, "Succession.CWD2_Pool");
             EcoregionData.ModelCore.RegisterSiteVar(cwd3Pool, "Succession.CWD3_Pool");
+
+            FlamingConsumption = EcoregionData.ModelCore.Landscape.NewSiteVar<double>();
+            SmolderConsumption = EcoregionData.ModelCore.Landscape.NewSiteVar<double>();
+            EcoregionData.ModelCore.RegisterSiteVar(FlamingConsumption, "Succession.FlamingConsumption");
+            EcoregionData.ModelCore.RegisterSiteVar(SmolderConsumption, "Succession.SmolderConsumption");
 
         }
 

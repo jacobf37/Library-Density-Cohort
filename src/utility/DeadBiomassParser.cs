@@ -23,12 +23,19 @@ namespace Landis.Library.DensityCohorts
     /// >> Species   Years
     ///    querrubr  1
     ///    pinubank  2.5
+    /// FireReductions
+    /// >> Severity  Litter  FWD   CWD   Snag  KilledFoliage
+    ///    1         0.20    0.10  0.00  0.00  0.10
+    ///    10        1.00    0.90  0.40  0.20  1.00
     /// </code>
     /// Biomass classes are the rows of the biomass coefficients file.  A
     /// class missing from ComponentRatios is non-woody.  Every snag species
     /// needs a SnagSpeciesBiomass row.  LeafLongevity is optional; when it
     /// is given, every tree species needs a row, and live cohorts drop
     /// foliage biomass / leaf longevity into the litter pool each year.
+    /// FireReductions is optional: the fractions (0-1) of each pool a fire of
+    /// each severity (the Fire.Severity site variable) consumes; severities
+    /// without a row consume nothing.
     /// </summary>
     public class DeadBiomassParser
         : Landis.TextParser<DeadBiomassParameters>
@@ -37,6 +44,7 @@ namespace Landis.Library.DensityCohorts
         private readonly Landis.Core.ISpeciesDataset treeSpecies;
         private readonly int biomassClassCount;
         private const string LeafLongevityTable = "LeafLongevity";
+        private const string FireReductionsTable = "FireReductions";
 
         public override string LandisDataValue
         {
@@ -94,6 +102,8 @@ namespace Landis.Library.DensityCohorts
             ReadSnagSpecies(p);
             if (!AtEndOfInput && CurrentName == LeafLongevityTable)
                 ReadLeafLongevity(p);
+            if (!AtEndOfInput && CurrentName == FireReductionsTable)
+                ReadFireReductions(p);
 
             if (!AtEndOfInput)
                 throw NewParseException("Unexpected data: \"{0}\"", CurrentLine);
@@ -155,7 +165,7 @@ namespace Landis.Library.DensityCohorts
             InputVar<int> biomassClass = new InputVar<int>("BiomassClass");
             Dictionary<string, int> lineNumbers = new Dictionary<string, int>();
 
-            while (!AtEndOfInput && CurrentName != LeafLongevityTable)
+            while (!AtEndOfInput && CurrentName != LeafLongevityTable && CurrentName != FireReductionsTable)
             {
                 StringReader line = new StringReader(CurrentLine);
                 ReadValue(name, line);
@@ -198,7 +208,7 @@ namespace Landis.Library.DensityCohorts
             Dictionary<string, int> lineNumbers = new Dictionary<string, int>();
             Dictionary<int, double> longevity = new Dictionary<int, double>();
 
-            while (!AtEndOfInput)
+            while (!AtEndOfInput && CurrentName != FireReductionsTable)
             {
                 StringReader line = new StringReader(CurrentLine);
                 ReadValue(name, line);
@@ -225,6 +235,52 @@ namespace Landis.Library.DensityCohorts
                 if (!longevity.ContainsKey(species.Index))
                     throw NewParseException("The species {0} has no LeafLongevity row", species.Name);
             p.LeafLongevity = longevity;
+        }
+
+        //---------------------------------------------------------------------
+
+        private void ReadFireReductions(DeadBiomassParameters p)
+        {
+            ReadName(FireReductionsTable);
+
+            InputVar<int> severity = new InputVar<int>("Severity");
+            InputVar<double> fraction = new InputVar<double>("Fire reduction fraction");
+            string[] columns = { "Litter", "FWD", "CWD", "Snag", "KilledFoliage" };
+            Dictionary<int, int> lineNumbers = new Dictionary<int, int>();
+            Dictionary<int, FireReduction> table = new Dictionary<int, FireReduction>();
+
+            while (!AtEndOfInput)
+            {
+                StringReader line = new StringReader(CurrentLine);
+                ReadValue(severity, line);
+                int s = severity.Value.Actual;
+                if (s < 1 || s > 255)
+                    throw new InputValueException(severity.Value.String, "Severity {0} is not between 1 and 255", s);
+                int previous;
+                if (lineNumbers.TryGetValue(s, out previous))
+                    throw new InputValueException(severity.Value.String,
+                                                  "Severity {0} was previously used on line {1}", s, previous);
+                lineNumbers[s] = LineNumber;
+
+                double[] values = new double[columns.Length];
+                for (int i = 0; i < columns.Length; i++)
+                {
+                    ReadValue(fraction, line);
+                    double f = fraction.Value.Actual;
+                    if (!(f >= 0 && f <= 1))
+                        throw new InputValueException(fraction.Value.String,
+                                                      "The {0} reduction {1} is not between 0 and 1", columns[i], fraction.Value.String);
+                    values[i] = f;
+                }
+                CheckNoDataAfter("the KilledFoliage column", line);
+
+                table[s] = new FireReduction
+                {
+                    Litter = values[0], FWD = values[1], CWD = values[2], Snag = values[3], KilledFoliage = values[4]
+                };
+                GetNextLine();
+            }
+            p.FireReductions = table;
         }
 
         //---------------------------------------------------------------------

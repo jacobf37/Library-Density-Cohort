@@ -472,6 +472,7 @@ namespace Landis.Library.DensityCohorts
 
         public int ReduceOrKillDensityCohorts(IDisturbance disturbance)
         {
+            FireDisturbed(disturbance.Type);
             List<int> reduction = new List<int>();
 
             List<Cohort> ToRemove = new List<Cohort>();
@@ -523,6 +524,7 @@ namespace Landis.Library.DensityCohorts
 
         public int ReduceOrKillBiomassCohorts(IDisturbance disturbance)
         {
+            FireDisturbed(disturbance.Type);
             List<int> reduction = new List<int>();
 
             List<Cohort> ToRemove = new List<Cohort>();
@@ -636,6 +638,7 @@ namespace Landis.Library.DensityCohorts
 
             //  Go through list of species cohorts from back to front so that
             //  a removal does not mess up the loop.
+            FireDisturbed(disturbance.Type);
             int totalReduction = 0;
 
             List<Cohort> ToRemove = new List<Cohort>();
@@ -733,6 +736,16 @@ namespace Landis.Library.DensityCohorts
             killedMatureStems = null;
         }
 
+        /// <summary>
+        /// Before a fire kills trees at this site: fire effects on the dead biomass
+        /// (once a year; see DeadBiomass.FireDisturbed).
+        /// </summary>
+        private void FireDisturbed(ExtensionType disturbanceType)
+        {
+            if (disturbanceType != null && disturbanceType.IsMemberOf("disturbance:fire"))
+                DeadBiomass.FireDisturbed(Site);
+        }
+
         private void DisturbanceKilled(ICohort cohort, int deadTrees, ExtensionType disturbanceType)
         {
             deadTrees = Math.Min(deadTrees, cohort.Treenumber);
@@ -750,7 +763,8 @@ namespace Landis.Library.DensityCohorts
                     AddKilled(ref killedMatureStems, species, deadTrees);
             }
             if (DisturbanceMakesSnags(disturbanceType))
-                DeadBiomass.TreesDied(Site, cohort, deadTrees);
+                DeadBiomass.TreesDied(Site, cohort, deadTrees,
+                    disturbanceType.IsMemberOf("disturbance:fire") ? DeadBiomass.FireFoliageReduction(Site) : 0);
         }
 
         public void RemoveCohort(Cohort cohort, ExtensionType disturbanceType)

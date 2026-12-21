@@ -279,6 +279,7 @@ namespace Landis.Library.DensityCohorts
         /// </summary>
         internal void ReduceOrKillUniversal(UC.IDisturbance disturbance)
         {
+            FireDisturbed(disturbance.Type);
             List<Cohort> toRemove = new List<Cohort>();
             foreach (ISpecies species in new List<ISpecies>(cohorts.Keys))
             {
@@ -315,6 +316,7 @@ namespace Landis.Library.DensityCohorts
         /// </summary>
         internal void RemoveMarkedUniversal(UC.ISpeciesCohortsDisturbance disturbance)
         {
+            FireDisturbed(disturbance.Type);
             List<Cohort> toRemove = new List<Cohort>();
             UC.SpeciesCohortBoolArray isDamaged = new UC.SpeciesCohortBoolArray();
             foreach (ISpecies species in new List<ISpecies>(cohorts.Keys))
