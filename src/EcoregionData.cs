@@ -135,10 +135,15 @@ namespace Landis.Library.DensityCohorts
 
            //if (DynamicEcoregions.EcoRegData.ContainsKey(year))
             //{
-                GSO1 = new Landis.Library.Parameters.Ecoregions.AuxParm<double>(ModelCore.Ecoregions);
-                GSO2 = new Landis.Library.Parameters.Ecoregions.AuxParm<double>(ModelCore.Ecoregions);
-                GSO3 = new Landis.Library.Parameters.Ecoregions.AuxParm<double>(ModelCore.Ecoregions);
-                GSO4 = new Landis.Library.Parameters.Ecoregions.AuxParm<double>(ModelCore.Ecoregions);
+                //  Created once: an ecoregion a later year leaves out keeps its thresholds
+                //  (they used to be reset to 0, which put its sites above GSO4).
+                if (GSO1 == null)
+                {
+                    GSO1 = new Landis.Library.Parameters.Ecoregions.AuxParm<double>(ModelCore.Ecoregions);
+                    GSO2 = new Landis.Library.Parameters.Ecoregions.AuxParm<double>(ModelCore.Ecoregions);
+                    GSO3 = new Landis.Library.Parameters.Ecoregions.AuxParm<double>(ModelCore.Ecoregions);
+                    GSO4 = new Landis.Library.Parameters.Ecoregions.AuxParm<double>(ModelCore.Ecoregions);
+                }
 
                 //DynamicEcoregions.TimestepData = DynamicEcoregions.EcoRegData[year];
 

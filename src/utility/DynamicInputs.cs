@@ -64,6 +64,8 @@ namespace Landis.Library.DensityCohorts
                 throw new System.ApplicationException(mesg);
             }
 
+            if (!allData.ContainsKey(0))
+                throw new System.ApplicationException(string.Format("The dynamic input file {0} has no year 0 rows.", filename));
             timestepData = allData[0];
         }
     }

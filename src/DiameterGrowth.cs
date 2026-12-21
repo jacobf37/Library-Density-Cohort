@@ -237,7 +237,8 @@ namespace Landis.Library.DensityCohorts
 
                     double lnDDS = PredictLnDDS(c, dIn, bal, totalBA, siteRD, maxDbh > 0 ? d / maxDbh : 1.0,
                                                 siteData.SiteIndex, elev, slope, aspect);
-                    double dds = Math.Exp(lnDDS) * c.Multiplier * scale;
+                    double dds = Math.Exp(lnDDS) * c.Multiplier * scale
+                               * ClimateGrowth.Multiplier(cohort.Species, ecoregion);
 
                     //  Inside-bark growth, converted back to outside bark
                     double bark = Math.Min(1.0, Math.Max(0.5, c.BarkB0 + c.BarkB1 / dIn));

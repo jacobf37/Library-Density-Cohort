@@ -18,10 +18,17 @@ namespace Landis.Library.DensityCohorts
     /// AspectMap       aspect.img        &lt;&lt; optional, degrees from north; give with SlopeMap
     /// DensityTaperStartRD  0.55         &lt;&lt; optional: site RD where DDS starts to taper (off if absent)
     /// DensityTaperMinimum  0.3          &lt;&lt; optional: DDS multiplier reached at GSO4 (default 0.3)
+    /// ClimateReferenceYears  1991 2020  &lt;&lt; optional, with ClimateCoefficients: calendar years of the reference climate
+    /// ClimateWindowYears     10         &lt;&lt; optional: years averaged for each step (default 0 = the step's own years)
+    /// ClimateMultiplierMin   0.2        &lt;&lt; optional: bounds on the climate multiplier (defaults 0.2 and 3)
+    /// ClimateMultiplierMax   3.0
     /// SpeciesCoefficients
     /// &lt;&lt; Species  Intercept LnDbh DbhSq BalLnDbh Bal LnBA BA RD RelDbh LnSI Elev ElevSq Slope SlopeSq SlopeSinAsp SlopeCosAsp BarkB0 BarkB1 MinDia Multiplier
+    /// ClimateCoefficients               &lt;&lt; optional: turns on the climate multiplier (see ClimateGrowth)
+    /// &lt;&lt; Species  CMD  LnPPT  TAVE
     /// </code>
-    /// Species left out of the table keep the age-diameter table.
+    /// Species left out of the SpeciesCoefficients table keep the age-diameter table. Species left out of
+    /// the ClimateCoefficients table have no climate effect. Parameters may come before or between the tables.
     /// </summary>
     public class DiameterGrowthInputFile
     {
@@ -41,6 +48,15 @@ namespace Landis.Library.DensityCohorts
         public double DensityTaperStartRD = -1.0;
         public double DensityTaperMinimum = 0.3;
         public DiameterGrowthCoefficients[] Species;
+
+        public static readonly string[] ClimateColumns = { "CMD", "LnPPT", "TAVE" };
+        public ClimateGrowthCoefficients[] ClimateSpecies;   // null when there is no ClimateCoefficients table
+        public int ClimateReferenceFirstYear;
+        public int ClimateReferenceLastYear;
+        public bool HasClimateReference;
+        public int ClimateWindowYears;
+        public double ClimateMultiplierMin = 0.2;
+        public double ClimateMultiplierMax = 3.0;
 
         //---------------------------------------------------------------------
         /// <summary>
@@ -92,6 +108,15 @@ namespace Landis.Library.DensityCohorts
             if (input.DensityTaperStartRD >= 0)
                 core.UI.WriteLine("   Diameter growth density taper: 1 at RD {0}, {1} at GSO4.",
                                   input.DensityTaperStartRD, input.DensityTaperMinimum);
+            if (input.ClimateSpecies != null)
+            {
+                ClimateGrowth.Initialize(input.ClimateSpecies, input.ClimateReferenceFirstYear, input.ClimateReferenceLastYear,
+                                         input.ClimateWindowYears, input.ClimateMultiplierMin, input.ClimateMultiplierMax);
+                core.UI.WriteLine("   Diameter growth climate multiplier: reference {0}-{1}, window {2}, bounds {3} to {4}.",
+                                  input.ClimateReferenceFirstYear, input.ClimateReferenceLastYear,
+                                  input.ClimateWindowYears > 0 ? input.ClimateWindowYears + " years" : "the growth step's years",
+                                  input.ClimateMultiplierMin, input.ClimateMultiplierMax);
+            }
             return input;
         }
 
@@ -107,6 +132,7 @@ namespace Landis.Library.DensityCohorts
 
             bool sawLandisData = false;
             bool inSpeciesTable = false;
+            bool inClimateTable = false;
             string[] lines = File.ReadAllLines(path);
 
             for (int i = 0; i < lines.Length; i++)
@@ -128,10 +154,52 @@ namespace Landis.Library.DensityCohorts
                 if (Is(key, "SpeciesCoefficients"))
                 {
                     inSpeciesTable = true;
+                    inClimateTable = false;
                     continue;
                 }
 
-                if (inSpeciesTable)
+                if (Is(key, "ClimateCoefficients"))
+                {
+                    if (input.ClimateSpecies != null)
+                        throw Error(path, lineNumber, "ClimateCoefficients is given more than once");
+                    input.ClimateSpecies = new ClimateGrowthCoefficients[speciesDataset.Count];
+                    inClimateTable = true;
+                    inSpeciesTable = false;
+                    continue;
+                }
+
+                if (Is(key, "ClimateReferenceYears"))
+                {
+                    if (tokens.Count != 3)
+                        throw Error(path, lineNumber, "Expected ClimateReferenceYears followed by the first and last calendar years");
+                    input.ClimateReferenceFirstYear = ParseInt(tokens[1], key, path, lineNumber);
+                    input.ClimateReferenceLastYear = ParseInt(tokens[2], key, path, lineNumber);
+                    input.HasClimateReference = true;
+                    continue;
+                }
+
+                bool isParameter = IsParameterName(key);
+
+                if (inClimateTable && !isParameter)
+                {
+                    ISpecies species = speciesDataset[key];
+                    if (species == null)
+                        throw Error(path, lineNumber, "Unknown species: " + key);
+                    if (input.ClimateSpecies[species.Index] != null)
+                        throw Error(path, lineNumber, "Species listed more than once in ClimateCoefficients: " + key);
+                    if (tokens.Count - 1 != ClimateColumns.Length)
+                        throw Error(path, lineNumber, string.Format("Expected {0} values after the species name ({1})",
+                                                                    ClimateColumns.Length, string.Join(" ", ClimateColumns)));
+                    input.ClimateSpecies[species.Index] = new ClimateGrowthCoefficients
+                    {
+                        CMD = ParseDouble(tokens[1], "CMD", path, lineNumber),
+                        LnPPT = ParseDouble(tokens[2], "LnPPT", path, lineNumber),
+                        TAVE = ParseDouble(tokens[3], "TAVE", path, lineNumber)
+                    };
+                    continue;
+                }
+
+                if (inSpeciesTable && !isParameter)
                 {
                     ISpecies species = speciesDataset[key];
                     if (species == null)
@@ -176,6 +244,9 @@ namespace Landis.Library.DensityCohorts
                 else if (Is(key, "AspectMap")) input.AspectMap = Resolve(baseDir, value);
                 else if (Is(key, "DensityTaperStartRD")) input.DensityTaperStartRD = ParseDouble(value, key, path, lineNumber);
                 else if (Is(key, "DensityTaperMinimum")) input.DensityTaperMinimum = ParseDouble(value, key, path, lineNumber);
+                else if (Is(key, "ClimateWindowYears")) input.ClimateWindowYears = ParseInt(value, key, path, lineNumber);
+                else if (Is(key, "ClimateMultiplierMin")) input.ClimateMultiplierMin = ParseDouble(value, key, path, lineNumber);
+                else if (Is(key, "ClimateMultiplierMax")) input.ClimateMultiplierMax = ParseDouble(value, key, path, lineNumber);
                 else throw Error(path, lineNumber, "Unknown parameter: " + key);
             }
 
@@ -191,6 +262,21 @@ namespace Landis.Library.DensityCohorts
                 throw Error(path, 0, "DensityTaperMinimum must be between 0 and 1");
             if ((input.SlopeMap == null) != (input.AspectMap == null))
                 throw Error(path, 0, "SlopeMap and AspectMap must be given together");
+            if (input.ClimateSpecies != null)
+            {
+                if (!input.HasClimateReference)
+                    throw Error(path, 0, "ClimateCoefficients needs ClimateReferenceYears");
+                if (input.ClimateReferenceLastYear < input.ClimateReferenceFirstYear)
+                    throw Error(path, 0, "ClimateReferenceYears: the last year is before the first");
+                if (input.ClimateWindowYears < 0)
+                    throw Error(path, 0, "ClimateWindowYears must be >= 0");
+                if (input.ClimateMultiplierMin < 0 || input.ClimateMultiplierMax < input.ClimateMultiplierMin)
+                    throw Error(path, 0, "Need 0 <= ClimateMultiplierMin <= ClimateMultiplierMax");
+                for (int i = 0; i < input.ClimateSpecies.Length; i++)
+                    if (input.ClimateSpecies[i] != null && input.Species[i] == null)
+                        throw Error(path, 0, string.Format("{0} has climate coefficients but no SpeciesCoefficients row",
+                                                           speciesDataset[i].Name));
+            }
 
             return input;
         }
@@ -265,6 +351,28 @@ namespace Landis.Library.DensityCohorts
                 }
             }
             return tokens;
+        }
+
+        private static readonly string[] ParameterNames =
+        {
+            "GrowthPeriod", "ElevationMap", "SiteIndexMap", "SlopeMap", "AspectMap", "DensityTaperStartRD",
+            "DensityTaperMinimum", "ClimateWindowYears", "ClimateMultiplierMin", "ClimateMultiplierMax"
+        };
+
+        private static bool IsParameterName(string token)
+        {
+            foreach (string name in ParameterNames)
+                if (Is(token, name))
+                    return true;
+            return false;
+        }
+
+        private static int ParseInt(string text, string name, string path, int lineNumber)
+        {
+            int value;
+            if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                throw Error(path, lineNumber, string.Format("{0}: \"{1}\" is not a whole number", name, text));
+            return value;
         }
 
         private static bool Is(string token, string name)
