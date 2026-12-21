@@ -4,7 +4,6 @@ using System.Text;
 
 using Landis.Core;
 using Landis.Library.DensityCohorts;
-using Landis.Library.AgeOnlyCohorts;
 using Landis.SpatialModeling;
 using Landis.Library.Metadata;
 using System.Reflection;

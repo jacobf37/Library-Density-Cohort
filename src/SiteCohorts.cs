@@ -10,15 +10,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 //using Landis.Library.Climate;
-using Landis.Library.Cohorts;
-using AgeCohort = Landis.Library.AgeOnlyCohorts;
 using Landis.Library.SnagCohorts;
 
 namespace Landis.Library.DensityCohorts
 {
     //public class SiteCohorts : ISiteCohorts, Landis.Library.DensityCohorts.ISiteCohorts, Landis.Library.BiomassCohorts.ISiteCohorts, Landis.Library.AgeOnlyCohorts.ISiteCohorts
-    public class SiteCohorts 
-        : ISiteCohorts, Landis.Library.BiomassCohorts.ISiteCohorts, Landis.Library.AgeOnlyCohorts.ISiteCohorts
+    public partial class SiteCohorts
+        : ISiteCohorts
     {
         public ActiveSite Site;
         private Dictionary<ISpecies, List<Cohort>> cohorts = null;
@@ -284,7 +282,7 @@ namespace Landis.Library.DensityCohorts
         public bool Shade(ActiveSite site, ISpecies species)
         {
             int maxShade = SiteDynamics.computeShade(this);
-            if (species.ShadeTolerance >= maxShade) return true;
+            if (SpeciesParameters.SpeciesDensity[species].ShadeTolerance >= maxShade) return true;
             else return false;
 
         }
@@ -572,54 +570,6 @@ namespace Landis.Library.DensityCohorts
             return reduction.Sum();
         }
 
-        public int ReduceOrKillBiomassCohorts(Library.BiomassCohorts.IDisturbance disturbance)
-        {
-            List<int> reduction = new List<int>();
-
-            List<Cohort> ToRemove = new List<Cohort>();
-
-            foreach (List<Cohort> species_cohort in cohorts.Values)
-            {
-                //Landis.Library.DensityCohorts.SpeciesCohorts species_cohorts = GetSpeciesCohort(cohorts[species_cohort[0].Species]);
-                foreach (Landis.Library.DensityCohorts.ICohort cohort in (IEnumerable<Landis.Library.DensityCohorts.ICohort>)species_cohort)
-                //for (int c =0;c< species_cohort.Count(); c++)
-                {
-                    //FIXME - JSF
-                    //Landis.Library.BiomassCohorts.ICohort biocohort = (Library.BiomassCohorts.ICohort) cohort;
-                    //int _reduction = disturbance.ReduceOrKillMarkedCohort(biocohort);
-                    // Disturbances return reduction in aboveground biomass
-                    int _reduction = disturbance.ReduceOrKillMarkedCohort(cohort);
-                    int cohortBiomass = cohort.Biomass;
-                    double reductionProp = (double)_reduction / Math.Max((double)cohortBiomass, 1);
-                    int treeRemoval = (int)Math.Round(cohort.Treenumber * reductionProp);
-                    //  The Biomass Cohort interface returns biomass removed (g/m2), not trees
-                    reduction.Add(Math.Min(Math.Max(_reduction, 0), cohortBiomass));
-                    if (treeRemoval >= cohort.Treenumber)  //Compare to existing number of trees
-                    {
-                        DisturbanceKilled(cohort, cohort.Treenumber, disturbance.Type);
-                        ToRemove.Add((Cohort)cohort);
-                        // Edited by BRM - 090115
-                    }
-                    else
-                    {
-                        //FIXME compute treenumber reduction from disturbance reduction
-                        //Proportion of aboveground biomass
-                        DisturbanceKilled(cohort, treeRemoval, disturbance.Type);
-                        cohort.ChangeTreenumber(-treeRemoval);  // Reduction applies to all biomass
-                    }
-                    //
-                }
-
-            }
-
-            foreach (Cohort cohort in ToRemove)
-            {
-                RemoveCohort(cohort, disturbance.Type);
-            }
-
-            return reduction.Sum();
-        }
-
         public int AgeMax 
         {
             get
@@ -637,34 +587,9 @@ namespace Landis.Library.DensityCohorts
                 int maxShade = 0;
                 foreach (ISpecies spc in cohorts.Keys)
                 {
-                    if (spc.ShadeTolerance > maxShade) maxShade = spc.ShadeTolerance;
+                    if (SpeciesParameters.SpeciesDensity[spc].ShadeTolerance > maxShade) maxShade = SpeciesParameters.SpeciesDensity[spc].ShadeTolerance;
                 }
                 return maxShade;
-            }
-        }
-
-        Landis.Library.AgeOnlyCohorts.ISpeciesCohorts Landis.Library.Cohorts.ISiteCohorts<Landis.Library.AgeOnlyCohorts.ISpeciesCohorts>.this[ISpecies species]
-        {
-            get
-            {
-                //  Cohorts are keyed by the core ISpecies. Looking up the SpeciesDensity wrapper
-                //  (a different object) never matched, so this always returned null.
-                if (cohorts.ContainsKey(species))
-                {
-                    return (Landis.Library.AgeOnlyCohorts.ISpeciesCohorts)GetSpeciesCohort(cohorts[species]);
-                }
-                return null;
-            }
-        }
-        Landis.Library.BiomassCohorts.ISpeciesCohorts Landis.Library.Cohorts.ISiteCohorts<Landis.Library.BiomassCohorts.ISpeciesCohorts>.this[ISpecies species]
-        {
-            get
-            {
-                if (cohorts.ContainsKey(species))
-                {
-                    return (Landis.Library.BiomassCohorts.ISpeciesCohorts)GetSpeciesCohort(cohorts[species]);
-                }
-                return null;
             }
         }
 
@@ -747,45 +672,6 @@ namespace Landis.Library.DensityCohorts
 
         //---------------------------------------------------------------------
 
-        void AgeCohort.ISiteCohorts.RemoveMarkedCohorts(AgeCohort.ICohortDisturbance disturbance)
-        {
-            if (AgeOnlyDisturbanceEvent != null)
-                AgeOnlyDisturbanceEvent(this, new DisturbanceEventArgs(disturbance.CurrentSite,
-                                                                       disturbance.Type));
-            ReduceOrKillDensityCohorts(new WrappedDisturbance(disturbance));
-        }
-
-        //---------------------------------------------------------------------
-
-        void AgeCohort.ISiteCohorts.RemoveMarkedCohorts(AgeCohort.ISpeciesCohortsDisturbance disturbance)
-        {
-            if (AgeOnlyDisturbanceEvent != null)
-                AgeOnlyDisturbanceEvent(this, new DisturbanceEventArgs(disturbance.CurrentSite,
-                                                                       disturbance.Type));
-
-            //  As the density version: the disturbance marks cohorts by index in each species'
-            //  cohorts (a view of the site's own list, so indices match), then the marked
-            //  cohorts die. This used to be empty, so age-only species disturbances removed nothing.
-            List<Cohort> toRemove = new List<Cohort>();
-            AgeCohort.SpeciesCohortBoolArray isDamaged = new AgeCohort.SpeciesCohortBoolArray();
-            foreach (ISpecies spc in cohorts.Keys)
-            {
-                Landis.Library.DensityCohorts.SpeciesCohorts speciesCohorts = GetSpeciesCohort(cohorts[spc]);
-                isDamaged.SetAllFalse(speciesCohorts.Count);
-                disturbance.MarkCohortsForDeath(speciesCohorts, isDamaged);
-                for (int c = 0; c < isDamaged.Count; c++)
-                    if (isDamaged[c])
-                        toRemove.Add(cohorts[spc][c]);
-            }
-            foreach (Cohort cohort in toRemove)
-            {
-                DisturbanceKilled(cohort, cohort.Treenumber, disturbance.Type);
-                Landis.Library.DensityCohorts.Cohort.KilledByAgeOnlyDisturbance(disturbance, cohort, disturbance.CurrentSite, disturbance.Type);
-                RemoveCohort(cohort, disturbance.Type);
-            }
-        }
-
-        //---------------------------------------------------------------------
 
         /// <summary>
         /// Occurs when a site is disturbed by an age-only disturbance.
@@ -878,6 +764,8 @@ namespace Landis.Library.DensityCohorts
                 cohorts.Remove(cohort.Species);
             }
             Cohort.Died(this, cohort, Site, disturbanceType);
+            //  v8 extensions listen for cohort deaths on the Universal Cohort library's event
+            Landis.Library.UniversalCohorts.Cohort.CohortMortality(this, new UniversalCohortView(cohort), Site, disturbanceType, 1.0);
 
         }
 
@@ -986,29 +874,6 @@ namespace Landis.Library.DensityCohorts
             return GetEnumerator();
         }
 
-        IEnumerator<Landis.Library.BiomassCohorts.ISpeciesCohorts> IEnumerable<Landis.Library.BiomassCohorts.ISpeciesCohorts>.GetEnumerator()
-        {
-            foreach (ISpecies species in cohorts.Keys)
-            {
-                Landis.Library.DensityCohorts.SpeciesCohorts speciescohort = GetSpeciesCohort(cohorts[species]);
-                Landis.Library.BiomassCohorts.ISpeciesCohorts isp = (Landis.Library.BiomassCohorts.ISpeciesCohorts)speciescohort;
-                yield return isp;
-            }
-             
-        }
-
-        IEnumerator<Landis.Library.AgeOnlyCohorts.ISpeciesCohorts> IEnumerable<Landis.Library.AgeOnlyCohorts.ISpeciesCohorts>.GetEnumerator()
-        {
-            foreach (ISpecies species in cohorts.Keys)
-            {
-                Landis.Library.DensityCohorts.SpeciesCohorts speciescohort = GetSpeciesCohort(cohorts[species]);
-                Landis.Library.AgeOnlyCohorts.ISpeciesCohorts isp = (Landis.Library.AgeOnlyCohorts.ISpeciesCohorts)speciescohort;
-                yield return isp;
-            }
-
-             
-        }
-       
 
     }
 

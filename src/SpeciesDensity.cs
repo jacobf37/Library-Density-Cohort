@@ -46,6 +46,7 @@ namespace Landis.Library.DensityCohorts
 
         // standard LANDIS-II species parameters
         private string name;
+        private string fullName;
         private int index;
         private int maxSproutAge;
         private int minSproutAge;
@@ -80,6 +81,8 @@ namespace Landis.Library.DensityCohorts
         private static Landis.Library.Parameters.Species.AuxParm<float> totalseed;
         private static Landis.Library.Parameters.Species.AuxParm<float> carboncoef;
         private static Landis.Library.Parameters.Species.AuxParm<int> snagtype;
+        private static Landis.Library.Parameters.Species.AuxParm<int> shadetolerance;
+        private static Landis.Library.Parameters.Species.AuxParm<int> firetolerance;
 
         #endregion
 
@@ -94,6 +97,12 @@ namespace Landis.Library.DensityCohorts
             totalseed = ((Landis.Library.Parameters.Species.AuxParm<float>)(Parameter<float>)SpeciesParameters.GetParameter("totalseed"));
             carboncoef = ((Landis.Library.Parameters.Species.AuxParm<float>)(Parameter<float>)SpeciesParameters.GetParameter("carboncoef"));
             snagtype = ((Landis.Library.Parameters.Species.AuxParm<int>)(Parameter<int>)SpeciesParameters.GetParameter("snagtype"));
+            //  LANDIS-II v8 dropped shade and fire tolerance from the core species file.
+            shadetolerance = ((Landis.Library.Parameters.Species.AuxParm<int>)(Parameter<int>)SpeciesParameters.GetParameter("shadetolerance", 1, 5));
+            Parameter<string> fireTolParm;
+            firetolerance = SpeciesParameters.TryGetParameter("firetolerance", out fireTolParm)
+                ? (Landis.Library.Parameters.Species.AuxParm<int>)(Parameter<int>)fireTolParm
+                : null;
             #endregion
 
             SpeciesCombinations = new List<Tuple<ISpecies, ISpeciesDensity>>();
@@ -158,14 +167,15 @@ namespace Landis.Library.DensityCohorts
             _snagtype = snagtype[species];
             index = species.Index;
             name = species.Name;
+            fullName = species.FullName;
             maxSproutAge = species.MaxSproutAge;
             minSproutAge = species.MinSproutAge;
             postfireregeneration = species.PostFireRegeneration;
             maxSeedDist = species.MaxSeedDist;
             effectiveSeedDist = species.EffectiveSeedDist;
             vegReprodProb = species.VegReprodProb;
-            fireTolerance = species.FireTolerance;
-            shadeTolerance = species.ShadeTolerance;
+            fireTolerance = firetolerance == null ? (byte)0 : (byte)firetolerance[species];
+            shadeTolerance = (byte)shadetolerance[species];
             maturity = species.Maturity;
             longevity = species.Longevity;
 
@@ -230,6 +240,14 @@ namespace Landis.Library.DensityCohorts
                 return _snagtype;
             }
         }
+        public string FullName
+        {
+            get
+            {
+                return fullName;
+            }
+        }
+
         public int Index
         {
             get

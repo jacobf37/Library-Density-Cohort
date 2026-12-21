@@ -1,7 +1,7 @@
 //  Authors:  Robert M. Scheller, James B. Domingo
 using System.Collections.Generic;
 using Landis.Core;
-using AgeCohort = Landis.Library.AgeOnlyCohorts;
+using System.Collections;
 //using Landis.Extension.Succession.BiomassPnET;
 
 namespace Landis.Library.DensityCohorts
@@ -10,9 +10,13 @@ namespace Landis.Library.DensityCohorts
     /// All the density cohorts at a site.
     /// </summary>
     public interface ISiteCohorts
-        : Landis.Library.Cohorts.ISiteCohorts<DensityCohorts.ISpeciesCohorts>
+        : IEnumerable<DensityCohorts.ISpeciesCohorts>
 
     {
+        DensityCohorts.ISpeciesCohorts this[ISpecies species] { get; }
+
+        bool IsMaturePresent(ISpecies species);
+
         int AverageAge { get; }
 
         Landis.Library.Parameters.Species.AuxParm<int> CohortCountPerSpecies { get; }

@@ -1,14 +1,12 @@
 //  Authors:  Robert M. Scheller, James B. Domingo
 
 using Landis.Core;
-using Landis.Library.AgeOnlyCohorts;
 using Landis.SpatialModeling;
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
-using Landis.Library.BiomassCohorts;
 using log4net;
 //using Landis.Extension.Succession.BiomassPnET;
 using System.Linq;
@@ -19,9 +17,7 @@ namespace Landis.Library.DensityCohorts
     /// The cohorts for a particular species at a site.
     /// </summary>
     public class SpeciesCohorts
-        : DensityCohorts.ISpeciesCohorts,
-          BiomassCohorts.ISpeciesCohorts,
-          AgeOnlyCohorts.ISpeciesCohorts
+        : DensityCohorts.ISpeciesCohorts
     {
         private static readonly ILog log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
         private static readonly bool isDebugEnabled = log.IsDebugEnabled;
@@ -476,13 +472,13 @@ namespace Landis.Library.DensityCohorts
 
         //---------------------------------------------------------------------
 
-        private static AgeOnlyCohorts.SpeciesCohortBoolArray isSpeciesCohortDamaged;
+        private static SpeciesCohortBoolArray isSpeciesCohortDamaged;
 
         //---------------------------------------------------------------------
 
         static SpeciesCohorts()
         {
-            isSpeciesCohortDamaged = new AgeOnlyCohorts.SpeciesCohortBoolArray();
+            isSpeciesCohortDamaged = new SpeciesCohortBoolArray();
         }
 
         //---------------------------------------------------------------------
@@ -493,7 +489,7 @@ namespace Landis.Library.DensityCohorts
         /// <returns>
         /// The total biomass of all the cohorts damaged by the disturbance.
         /// </returns>
-        public int MarkCohorts(AgeOnlyCohorts.ISpeciesCohortsDisturbance disturbance)
+        public int MarkCohorts(ISpeciesCohortsDisturbance disturbance)
         {
             Materialize();
             isSpeciesCohortDamaged.SetAllFalse(Count);
@@ -543,35 +539,5 @@ namespace Landis.Library.DensityCohorts
 
         //---------------------------------------------------------------------
 
-        IEnumerator<Landis.Library.AgeOnlyCohorts.ICohort> IEnumerable<Landis.Library.AgeOnlyCohorts.ICohort>.GetEnumerator()
-        {
-            //Console.Out.WriteLine("Itor 3");
-            if (live != null)
-            {
-                for (int i = 0; i < live.Count; i++)  // by index: a removal while enumerating does not throw
-                    yield return new Landis.Library.AgeOnlyCohorts.Cohort(species, live[i].Age);
-                yield break;
-            }
-            foreach (CohortData data in cohortData)
-                yield return new Landis.Library.AgeOnlyCohorts.Cohort(species, data.Age);
-        }
-
-        //---------------------------------------------------------------------
-
-        IEnumerator<Landis.Library.BiomassCohorts.ICohort> IEnumerable<Landis.Library.BiomassCohorts.ICohort>.GetEnumerator()
-        {
-            //Console.Out.WriteLine("Itor 4");
-            if (live != null)
-            {
-                for (int i = 0; i < live.Count; i++)  // by index: a removal while enumerating does not throw
-                    yield return new Landis.Library.BiomassCohorts.Cohort(species, live[i].Age, live[i].Biomass);
-                yield break;
-            }
-            foreach (CohortData data in cohortData)
-            {
-               // FIXME this is using treenumber instead of biomass
-                yield return new Landis.Library.BiomassCohorts.Cohort(species, data.Age, data.Biomass);
-            }
-        }
     }
 }

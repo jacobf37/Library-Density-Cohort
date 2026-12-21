@@ -5,10 +5,8 @@ using System.Diagnostics;
 using Landis.Core;
 using Landis.Utilities;
 using Landis.Library.DensityCohorts;
-using Landis.Library.AgeOnlyCohorts;
 using Landis.SpatialModeling;
 using System.Linq;
-using Landis.Library.BiomassCohorts;
 using Landis.Library.SnagCohorts;
 
 
@@ -192,7 +190,7 @@ namespace Landis.Library.DensityCohorts
             for (int i = 0; i < n; i++)
             {
                 double pct = percentile[i];
-                double m = (0.84525 - (0.01074 * pct) + (0.0000002 * Math.Pow(pct, 3))) * (1 - shadeArray[allCohorts[i].Species.ShadeTolerance]);
+                double m = (0.84525 - (0.01074 * pct) + (0.0000002 * Math.Pow(pct, 3))) * (1 - shadeArray[SpeciesParameters.SpeciesDensity[allCohorts[i].Species].ShadeTolerance]);
                 mort[i] = Math.Min(1.0, m <= 0.0 ? 0.01 : m);
                 trees[i] = allCohorts[i].Treenumber;
                 rdPerTree[i] = trees[i] > 0 ? SiteVars.CohortRD(allCohorts[i], 1) : 0.0;

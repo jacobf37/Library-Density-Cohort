@@ -30,5 +30,11 @@ namespace Landis.Library.DensityCohorts
         float CarbonCoef { get; }
 
         int SnagType { get; }
+
+        //  v8: the core species file no longer has shade and fire tolerance; they are
+        //  ShadeTolerance and FireTolerance columns of DensitySpeciesParameters.
+        byte ShadeTolerance { get; }
+
+        byte FireTolerance { get; }
     }
 }

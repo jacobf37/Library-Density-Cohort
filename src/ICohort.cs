@@ -10,7 +10,7 @@ namespace Landis.Library.DensityCohorts
     /// </summary>
     public interface ICohort
     //    : Landis.Library.AgeOnlyCohorts.ICohort, BiomassCohorts.ICohort, Landis.Library.Cohorts.ICohort
-    :BiomassCohorts.ICohort, Landis.Library.AgeOnlyCohorts.ICohort
+    //  v8: density cohorts are served to other extensions as Universal Cohorts through views (UniversalCohortViews.cs)
     {
         /// <summary>
         /// The number of individual trees in the cohort.
