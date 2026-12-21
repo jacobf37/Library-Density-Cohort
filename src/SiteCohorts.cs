@@ -218,7 +218,8 @@ namespace Landis.Library.DensityCohorts
                 }
 
 
-                bool densityProvided = false;
+                //  A map code with no cohorts is bare ground, not missing tree numbers.
+                bool densityProvided = initialCommunity.Cohorts.Count == 0;
                 foreach (Landis.Library.DensityCohorts.ISpeciesCohorts speciesCohorts in initialCommunity.Cohorts)
                 {
                     foreach (Landis.Library.DensityCohorts.ICohort cohort in speciesCohorts)
