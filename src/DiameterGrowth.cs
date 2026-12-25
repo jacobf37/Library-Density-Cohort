@@ -53,6 +53,11 @@ namespace Landis.Library.DensityCohorts
         public double BarkB1;
         public double MinDiameter;    // cm; smaller cohorts follow the age-diameter table
         public double Multiplier;     // multiplies DDS
+
+        //  Growth below MinDiameter against stand basal area (optional): the age-diameter table's increment is
+        //  multiplied by ((BA + offset) / (reference BA + offset)) ^ exponent, with BA in m2/ha.
+        public double SmallTreeExponent;       // 0 or negative; 0 = no effect
+        public double SmallTreeReferenceBA;    // m2/ha at which the table applies unchanged
     }
 
     //-------------------------------------------------------------------------
@@ -67,6 +72,7 @@ namespace Landis.Library.DensityCohorts
         private const double FeetPerMeter = 3.280839895;
         private const double BasalAreaFactor = 0.005454154;  // ft2 per in2 of DBH^2
         private const double MinLnDDS = -9.21;               // same floor as FVS
+        private const double SquareMetersPerHaPerFt2Acre = 0.2295684;
 
         private static DiameterGrowthCoefficients[] coefficients;  // by species index; null = table only
 
@@ -78,6 +84,34 @@ namespace Landis.Library.DensityCohorts
 
         /// <summary>Site attributes per site.</summary>
         public static ISiteVar<DiameterGrowthSite> Sites { get; private set; }
+
+        /// <summary>Added to basal area (m2/ha) in the small-tree multiplier.</summary>
+        public static double SmallTreeBAOffset { get; private set; } = 5.0;
+
+        /// <summary>Below this basal area (m2/ha) the small-tree multiplier stops rising.</summary>
+        public static double SmallTreeMinimumBA { get; private set; } = 0.0;
+
+        /// <summary>Sets the two small-tree parameters that all species share.</summary>
+        public static void SetSmallTreeGrowth(double offset, double minimumBA)
+        {
+            if (offset <= 0 || minimumBA < 0)
+                throw new ArgumentException("SmallTreeBAOffset must be > 0 and SmallTreeMinimumBA >= 0.");
+            SmallTreeBAOffset = offset;
+            SmallTreeMinimumBA = minimumBA;
+        }
+
+        /// <summary>
+        /// Multiplier on the age-diameter table's increment for trees below MinDiameter: above 1 in stands more
+        /// open than the reference basal area, below 1 in denser ones. 1 without small-tree coefficients.
+        /// </summary>
+        /// <param name="basalArea">Site basal area at the start of the step, m2/ha.</param>
+        public static double SmallTreeMultiplier(DiameterGrowthCoefficients c, double basalArea)
+        {
+            if (c == null || c.SmallTreeExponent == 0)
+                return 1.0;
+            return Math.Pow((Math.Max(basalArea, SmallTreeMinimumBA) + SmallTreeBAOffset)
+                            / (c.SmallTreeReferenceBA + SmallTreeBAOffset), c.SmallTreeExponent);
+        }
 
         /// <summary>
         /// Site RD at which the density taper starts (DDS multiplier 1 below it). Negative turns
@@ -139,6 +173,48 @@ namespace Landis.Library.DensityCohorts
         public static bool HasCoefficients(ISpecies species)
         {
             return coefficients != null && coefficients[species.Index] != null;
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
+        /// Diameter (cm) after a number of years (may be a fraction of a step) of a tree that starts
+        /// at a given diameter among the site's cohorts, with the same equation as GrowSite. For
+        /// seedlings recruited as saplings. Call it before GrowSite, after SiteRD is up to date.
+        /// </summary>
+        public static float GrowTree(SiteCohorts siteCohorts, ISpecies species, double startDbhCm, double years)
+        {
+            DiameterGrowthCoefficients c = coefficients[species.Index];
+            if (years <= 0 || c == null || startDbhCm < c.MinDiameter)
+                return (float)startDbhCm;
+            ActiveSite site = siteCohorts.Site;
+            IEcoregion ecoregion = siteCohorts.Ecoregion;
+            double cellAcres = EcoregionData.ModelCore.CellLength * EcoregionData.ModelCore.CellLength / SquareMetersPerAcre;
+            double totalBA = 0.0, larger = 0.0, maxDbh = startDbhCm;
+            foreach (Cohort cohort in siteCohorts.AllCohorts)
+            {
+                double d = cohort.Diameter;
+                if (SpeciesParameters.SpeciesDensity.AllSpecies[cohort.Species.Index].SpType == 3 || cohort.Treenumber <= 0 || d <= 0)
+                    continue;
+                double ba = BasalAreaFactor * d * d / (CmPerInch * CmPerInch) * cohort.Treenumber / cellAcres;
+                totalBA += ba;
+                if (d > startDbhCm)
+                    larger += ba;
+                maxDbh = Math.Max(maxDbh, d);
+            }
+            DiameterGrowthSite siteData = Sites[site];
+            double siteRD = SiteVars.SiteRD[site];
+            double dIn = startDbhCm / CmPerInch;
+            double lnDDS = PredictLnDDS(c, dIn, larger, totalBA, siteRD, startDbhCm / maxDbh, siteData.SiteIndex,
+                                        siteData.Elevation * FeetPerMeter / 100.0,
+                                        Math.Tan(Math.Min(siteData.Slope, 89.0) * Math.PI / 180.0),
+                                        siteData.Aspect * Math.PI / 180.0);
+            double dds = Math.Exp(lnDDS) * c.Multiplier * years / PeriodYears * DensityTaper(siteRD, EcoregionData.GSO4[ecoregion])
+                       * ClimateGrowth.Multiplier(species, ecoregion);
+            double bark = Math.Min(1.0, Math.Max(0.5, c.BarkB0 + c.BarkB1 / dIn));
+            double newDbh = Math.Max(Math.Sqrt(bark * dIn * bark * dIn + dds) / bark, dIn) * CmPerInch;
+            float maxDia = SpeciesParameters.SpeciesDensity.AllSpecies[species.Index].MaxDia;
+            return (float)(maxDia > 0 && newDbh > maxDia ? Math.Max(maxDia, startDbhCm) : newDbh);
         }
 
         //---------------------------------------------------------------------
@@ -222,12 +298,14 @@ namespace Landis.Library.DensityCohorts
 
                 //  Species without coefficients, and cohorts still below the species' minimum
                 //  diameter, grow by the age-diameter table's increment over this step, added
-                //  to their own diameter, so a cohort's DBH stays independent of its age.
+                //  to their own diameter, so a cohort's DBH stays independent of its age. With small-tree
+                //  coefficients the increment depends on the stand's basal area.
                 if (c == null || !counts[i] || d < c.MinDiameter)
                 {
                     float tableIncrement = DiameterInputs.Lookup(ecoregion, cohort.Species, cohort.Age + years)
                                          - DiameterInputs.Lookup(ecoregion, cohort.Species, cohort.Age);
-                    newDbh = (float)(d + Math.Max(0.0, tableIncrement));
+                    newDbh = (float)(d + Math.Max(0.0, tableIncrement)
+                                         * SmallTreeMultiplier(c, totalBA * SquareMetersPerHaPerFt2Acre));
                 }
                 else
                 {

@@ -33,12 +33,16 @@ namespace Landis.Library.DensityCohorts
         private static string summaryPath;
         private static int[] activeSitesByEcoregion;
         private static double cellHa;
-        //  [time, ecoregion name, species name, cause] -> dead trees, dead basal area (m2)
-        private static readonly Dictionary<Tuple<int, string, string, string>, double[]> totals =
-            new Dictionary<Tuple<int, string, string, string>, double[]>();
+        //  [time, ecoregion name, species name, cause, diameter class] -> dead trees, dead basal
+        //  area (m2). Without size classes the class is always 0 and is not written.
+        private static readonly Dictionary<Tuple<int, string, string, string, int>, double[]> totals =
+            new Dictionary<Tuple<int, string, string, string, int>, double[]>();
         private static readonly List<SummaryLogMortality> pendingRows = new List<SummaryLogMortality>();
 
         public static MortalityLogMode Mode { get; private set; } = MortalityLogMode.None;
+
+        /// <summary>Split the summary by diameter class (the MortalitySizeClasses parameter)?</summary>
+        public static bool SizeClasses { get; private set; }
 
         /// <summary>Parses the MortalityLog parameter (None, Summary or Cohort; case ignored).</summary>
         public static MortalityLogMode Parse(string value)
@@ -55,7 +59,17 @@ namespace Landis.Library.DensityCohorts
         /// </summary>
         public static void Initialize(MortalityLogMode mode)
         {
+            Initialize(mode, false);
+        }
+
+        /// <summary>
+        /// Starts the log. With sizeClasses, the summary has a row for each diameter class
+        /// (DiameterClasses) of the dead trees; the other modes are not affected.
+        /// </summary>
+        public static void Initialize(MortalityLogMode mode, bool sizeClasses)
+        {
             Mode = mode;
+            SizeClasses = sizeClasses;
             ICore core = EcoregionData.ModelCore;
             cellHa = core.CellLength * core.CellLength / 10000.0;
             activeSitesByEcoregion = new int[core.Ecoregions.Count];
@@ -66,7 +80,7 @@ namespace Landis.Library.DensityCohorts
             {
                 summaryPath = Path.GetFullPath(SummaryFileName);
                 File.WriteAllText(summaryPath,
-                    "Time,EcoName,Species,MortalityCause,DeadTrees,DeadTreesPerHa,DeadBasalAreaM2PerHa" + Environment.NewLine);
+                    "Time,EcoName,Species,MortalityCause," + (sizeClasses ? "MinDBH_cm," : "") + "DeadTrees,DeadTreesPerHa,DeadBasalAreaM2PerHa" + Environment.NewLine);
             }
         }
 
@@ -81,7 +95,8 @@ namespace Landis.Library.DensityCohorts
             {
                 if (Mode == MortalityLogMode.Summary)
                 {
-                    var key = Tuple.Create(time, siteCohorts.Ecoregion.Name, cohort.Species.Name, cause);
+                    var key = Tuple.Create(time, siteCohorts.Ecoregion.Name, cohort.Species.Name, cause,
+                                           SizeClasses ? DiameterClasses.IndexOf(cohort.Diameter) : 0);
                     double[] t;
                     if (!totals.TryGetValue(key, out t))
                         totals[key] = t = new double[2];
@@ -122,12 +137,14 @@ namespace Landis.Library.DensityCohorts
                     using (StreamWriter w = new StreamWriter(summaryPath, true))
                     {
                         foreach (var kv in totals.OrderBy(k => k.Key.Item1).ThenBy(k => k.Key.Item2)
-                                                 .ThenBy(k => k.Key.Item3).ThenBy(k => k.Key.Item4))
+                                                 .ThenBy(k => k.Key.Item3).ThenBy(k => k.Key.Item4)
+                                                 .ThenBy(k => k.Key.Item5))
                         {
                             double ha = activeSitesByEcoregion[ecoIndex[kv.Key.Item2]] * cellHa;
                             w.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                "{0},{1},{2},{3},{4},{5:0.####},{6:0.######}",
+                                "{0},{1},{2},{3},{4}{5},{6:0.####},{7:0.######}",
                                 kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Key.Item4,
+                                SizeClasses ? DiameterClasses.Lower(kv.Key.Item5).ToString(System.Globalization.CultureInfo.InvariantCulture) + "," : "",
                                 kv.Value[0], ha > 0 ? kv.Value[0] / ha : 0, ha > 0 ? kv.Value[1] / ha : 0));
                         }
                     }

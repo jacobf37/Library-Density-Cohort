@@ -209,6 +209,8 @@ namespace Landis.Library.DensityCohorts
                         AddNewCohort(new Cohort(cohort));
                     }
                 }
+                if (initialSites[key].Seedlings != null)
+                    Seedlings = new SeedlingPool(initialSites[key].Seedlings);
             }
             else
             {
@@ -246,6 +248,11 @@ namespace Landis.Library.DensityCohorts
                             //  In age-diameter table mode the table sets every diameter, as before.
                             if (DiameterGrowth.Enabled && cohort.Data.Diameter > 0)
                                 newCohort.SetDiameter(cohort.Data.Diameter);
+                            if (SeedlingCohorts.Enabled && newCohort.Diameter < SeedlingCohorts.SaplingDbhCm)
+                            {
+                                AddSeedlings(newCohort.Species, newCohort.Treenumber, SeedlingStage.Established);
+                                continue;
+                            }
                             AddNewCohort(newCohort);
                             //AddNewCohort(new Cohort(SpeciesParameters.SpeciesDensity[cohort.Species], cohort.Age, cohort.Treenumber, SiteOutputName, (ushort)(StartDate.Year - cohort.Age), Ecoregion));
                             //ISpeciesDensity speciespnet = PlugIn.SpeciesDensity[cohort.Species];
@@ -261,6 +268,8 @@ namespace Landis.Library.DensityCohorts
                         //  them leaked into sites in other ecoregions. The site's own cohorts already
                         //  have their diameter and biomass from the Cohort constructor.
                     }
+                    if (Seedlings != null)
+                        SeedlingCohorts.AddInitialNew(Seedlings, BasalAreaPerHa(), Cohorts.SuccessionTimeStep);
 
                 }
                 else
@@ -293,6 +302,16 @@ namespace Landis.Library.DensityCohorts
             SiteSnagCohorts sitesnagcohorts = (SiteSnagCohorts)SiteVars.SnagCohorts[site];
             SiteVars.TotalSiteRD(this);
             double qmd0 = FvsMortality.Enabled ? FvsMortality.SiteQmdCm(this) : 0.0;
+            Dictionary<Cohort, float> startDiameters = FvsMortality.StartDiameters(this);   // null unless seedling mortality is on
+
+            //  Seedling cohorts, when on: recruitment depends on the basal area at the start of the
+            //  step; the recruits join the site after its growth, mortality and aging.
+            int[] recruits = null;
+            float[] recruitDiameters = null;
+            if (SeedlingCohorts.Enabled && Seedlings != null)
+                recruits = SeedlingCohorts.Step(Seedlings, Ecoregion, BasalAreaPerHa(), Cohorts.SuccessionTimeStep);
+            if (recruits != null)
+                recruitDiameters = RecruitDiameters(recruits, Cohorts.SuccessionTimeStep);
 
             //  Dynamic diameter growth uses start-of-step size and competition, then
             //  site RD is recomputed so establishment and self-thinning see the new sizes.
@@ -307,7 +326,7 @@ namespace Landis.Library.DensityCohorts
                 //  FVS-style background and density-related mortality replaces
                 //  NaturalMortality and self-thinning.
                 SiteVars.TotalSiteFineFuels(this);
-                FvsMortality.Apply(this, qmd0, Cohorts.SuccessionTimeStep);
+                FvsMortality.Apply(this, qmd0, Cohorts.SuccessionTimeStep, startDiameters);
                 SiteVars.TotalSiteRD(this);
             }
             else
@@ -326,6 +345,12 @@ namespace Landis.Library.DensityCohorts
                 }
             }
 
+
+            if (recruits != null)
+            {
+                AddRecruits(recruits, recruitDiameters);
+                SiteVars.TotalSiteRD(this);
+            }
 
             //for (int i = 0; i < this.AllCohorts.Count; i++)
             //{
@@ -474,6 +499,7 @@ namespace Landis.Library.DensityCohorts
         public int ReduceOrKillDensityCohorts(IDisturbance disturbance)
         {
             FireDisturbed(disturbance.Type);
+            double basalAreaBefore = Seedlings == null ? 0 : BasalAreaPerHa();
             List<int> reduction = new List<int>();
 
             List<Cohort> ToRemove = new List<Cohort>();
@@ -520,12 +546,16 @@ namespace Landis.Library.DensityCohorts
                 RemoveCohort(cohort, disturbance.Type);
             }
 
+            DisturbSeedlings(disturbance.Type, basalAreaBefore,
+                             probe => disturbance.ReduceOrKillMarkedCohort(probe) / (double)probe.Treenumber);
+
             return reduction.Sum();
         }
 
         public int ReduceOrKillBiomassCohorts(IDisturbance disturbance)
         {
             FireDisturbed(disturbance.Type);
+            double basalAreaBefore = Seedlings == null ? 0 : BasalAreaPerHa();
             List<int> reduction = new List<int>();
 
             List<Cohort> ToRemove = new List<Cohort>();
@@ -569,6 +599,9 @@ namespace Landis.Library.DensityCohorts
             {
                 RemoveCohort(cohort, disturbance.Type);
             }
+
+            DisturbSeedlings(disturbance.Type, basalAreaBefore,
+                             probe => disturbance.ReduceOrKillMarkedCohort(probe) / (double)Math.Max(probe.Biomass, 1));
 
             return reduction.Sum();
         }
@@ -640,6 +673,7 @@ namespace Landis.Library.DensityCohorts
             //  Go through list of species cohorts from back to front so that
             //  a removal does not mess up the loop.
             FireDisturbed(disturbance.Type);
+            double basalAreaBefore = Seedlings == null ? 0 : BasalAreaPerHa();
             int totalReduction = 0;
 
             List<Cohort> ToRemove = new List<Cohort>();
@@ -672,6 +706,13 @@ namespace Landis.Library.DensityCohorts
                 Landis.Library.DensityCohorts.Cohort.KilledByAgeOnlyDisturbance(disturbance, cohort, disturbance.CurrentSite, disturbance.Type);
                 RemoveCohort(cohort, disturbance.Type);
             }
+            DisturbSeedlings(disturbance.Type, basalAreaBefore, probe =>
+            {
+                SpeciesCohortBoolArray killed = new SpeciesCohortBoolArray();
+                killed.SetAllFalse(1);
+                disturbance.MarkCohortsForDeath(GetSpeciesCohort(new List<Cohort> { probe }), killed);
+                return killed[0] ? 1.0 : 0.0;
+            });
         }
 
         //---------------------------------------------------------------------

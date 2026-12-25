@@ -280,6 +280,7 @@ namespace Landis.Library.DensityCohorts
         internal void ReduceOrKillUniversal(UC.IDisturbance disturbance)
         {
             FireDisturbed(disturbance.Type);
+            double basalAreaBefore = Seedlings == null ? 0 : BasalAreaPerHa();
             List<Cohort> toRemove = new List<Cohort>();
             foreach (ISpecies species in new List<ISpecies>(cohorts.Keys))
             {
@@ -308,6 +309,8 @@ namespace Landis.Library.DensityCohorts
             }
             foreach (Cohort cohort in toRemove)
                 RemoveCohort(cohort, disturbance.Type);
+            DisturbSeedlings(disturbance.Type, basalAreaBefore,
+                             probe => disturbance.ReduceOrKillMarkedCohort(new UniversalCohortView(probe)));
         }
 
         /// <summary>
@@ -317,6 +320,7 @@ namespace Landis.Library.DensityCohorts
         internal void RemoveMarkedUniversal(UC.ISpeciesCohortsDisturbance disturbance)
         {
             FireDisturbed(disturbance.Type);
+            double basalAreaBefore = Seedlings == null ? 0 : BasalAreaPerHa();
             List<Cohort> toRemove = new List<Cohort>();
             UC.SpeciesCohortBoolArray isDamaged = new UC.SpeciesCohortBoolArray();
             foreach (ISpecies species in new List<ISpecies>(cohorts.Keys))
@@ -334,6 +338,13 @@ namespace Landis.Library.DensityCohorts
                 UC.Cohort.KilledByAgeOnlyDisturbance(disturbance, new UniversalCohortView(cohort), disturbance.CurrentSite, disturbance.Type);
                 RemoveCohort(cohort, disturbance.Type);
             }
+            DisturbSeedlings(disturbance.Type, basalAreaBefore, probe =>
+            {
+                UC.SpeciesCohortBoolArray killed = new UC.SpeciesCohortBoolArray();
+                killed.SetAllFalse(1);
+                disturbance.MarkCohortsForDeath(new UniversalSpeciesCohortsView(probe.Species, new List<Cohort> { probe }), killed);
+                return killed[0] ? 1.0 : 0.0;
+            });
         }
 
         /// <summary>
@@ -359,7 +370,10 @@ namespace Landis.Library.DensityCohorts
                 if (diameter > 0)
                     cohort.SetDiameter(diameter);
             }
-            AddNewCohort(cohort);
+            if (SeedlingCohorts.Enabled && cohort.Diameter < SeedlingCohorts.SaplingDbhCm)
+                AddSeedlings(species, trees, SeedlingStage.Established);
+            else
+                AddNewCohort(cohort);
         }
     }
 }

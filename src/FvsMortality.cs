@@ -13,6 +13,14 @@
 //     toward the GSO4 line (never above it), as FVS does. The trees to kill are spread over
 //     cohorts by FVS's mortality efficiency: highest for trees low in the stand's basal area
 //     distribution, times the species' VarAdj. Background mortality is not added on top.
+//     With the optional BackgroundInDenseStands setting, each cohort instead loses the larger of
+//     its density share and its background mortality.
+//   - The optional drought setting (DroughtMortality) multiplies the background hazard each year.
+//
+//  Optional seedling mortality (a fifth column in the input file): trees below 1 inch DBH at the
+//  start of the step die at their species' annual seedling rate for the years they stay below
+//  1 inch, and trees still below 1 inch are left out of the stand's trees per acre and QMD, so
+//  they neither cause nor share its density mortality. Without the column nothing changes.
 //
 //  FVS keeps the line's slope and intercept across cycles; here they are recomputed each
 //  step from the site's current trees and QMD.
@@ -32,6 +40,7 @@ namespace Landis.Library.DensityCohorts
         public double B0;       // background annual rate = 1 / (1 + exp(B0 + B1 * DBH_in))
         public double B1;
         public double VarAdj;   // FVS VARADJ: weight in density-related mortality
+        public double SeedlingRate = double.NaN;   // annual rate below 1 inch DBH; NaN = not given
     }
 
     //-------------------------------------------------------------------------
@@ -49,11 +58,26 @@ namespace Landis.Library.DensityCohorts
         /// <summary>True when the FVS-style mortality replaces Density Succession's own.</summary>
         public static bool Enabled { get; private set; }
 
+        /// <summary>True when the input file gives seedling mortality rates.</summary>
+        public static bool SeedlingMortality { get; private set; }
+
+        /// <summary>
+        /// True when cohorts above the GSO3 line lose at least their background mortality.
+        /// </summary>
+        public static bool BackgroundInDenseStands { get; set; }
+
+        /// <summary>Trees below this DBH (cm) are seedlings: 1 inch, as in FIA.</summary>
+        public const double SeedlingMaxDbhCm = 2.54;
+
         public static void Initialize(FvsMortalityCoefficients[] speciesCoefficients, int seed)
         {
             coefficients = speciesCoefficients;
             random = new Random(seed);
             Enabled = true;
+            SeedlingMortality = false;
+            foreach (FvsMortalityCoefficients c in speciesCoefficients)
+                if (c != null && !double.IsNaN(c.SeedlingRate))
+                    SeedlingMortality = true;
 
             foreach (ISpecies species in EcoregionData.ModelCore.Species)
             {
@@ -72,7 +96,7 @@ namespace Landis.Library.DensityCohorts
             double n = 0, sd2 = 0;
             foreach (Cohort cohort in siteCohorts.AllCohorts)
             {
-                if (!Counts(cohort))
+                if (!Counts(cohort) || (SeedlingMortality && cohort.Diameter < SeedlingMaxDbhCm))
                     continue;
                 n += cohort.Treenumber;
                 sd2 += cohort.Treenumber * (double)cohort.Diameter * cohort.Diameter;
@@ -89,18 +113,77 @@ namespace Landis.Library.DensityCohorts
         //---------------------------------------------------------------------
 
         /// <summary>
+        /// Diameters (cm) of the site's cohorts before the step's growth, for seedling mortality.
+        /// Null when it is off.
+        /// </summary>
+        public static Dictionary<Cohort, float> StartDiameters(SiteCohorts siteCohorts)
+        {
+            if (!Enabled || !SeedlingMortality)
+                return null;
+            Dictionary<Cohort, float> start = new Dictionary<Cohort, float>();
+            foreach (Cohort cohort in siteCohorts.AllCohorts)
+                start[cohort] = cohort.Diameter;
+            return start;
+        }
+
+        /// <summary>Kills seedlings for the years of the step they spent below 1 inch DBH.</summary>
+        private static void ApplySeedlingMortality(SiteCohorts siteCohorts, Dictionary<Cohort, float> startDiameters, int years)
+        {
+            foreach (Cohort cohort in siteCohorts.AllCohorts)
+            {
+                float d0;
+                if (!Counts(cohort) || !startDiameters.TryGetValue(cohort, out d0) || d0 >= SeedlingMaxDbhCm)
+                    continue;
+                FvsMortalityCoefficients c = coefficients[cohort.Species.Index];
+                if (c == null || double.IsNaN(c.SeedlingRate))
+                    continue;
+                double below = years;
+                if (cohort.Diameter >= SeedlingMaxDbhCm)
+                    below = years * (SeedlingMaxDbhCm - d0) / (cohort.Diameter - d0);
+                Kill(siteCohorts, cohort, cohort.Treenumber * (1.0 - Math.Pow(1.0 - c.SeedlingRate, below)), "SeedlingMortality");
+            }
+        }
+
+        /// <summary>Kills whole trees; a fraction is killed with probability equal to the fraction.</summary>
+        private static void Kill(SiteCohorts siteCohorts, Cohort cohort, double dead, string cause)
+        {
+            int deadInt = (int)Math.Floor(dead);
+            if (random.NextDouble() < dead - deadInt)
+                deadInt++;
+            if (deadInt <= 0)
+                return;
+            if (deadInt >= cohort.Treenumber)
+            {
+                MortalityLog.Record(siteCohorts, cohort, cohort.Treenumber, cause);
+                DeadBiomass.TreesDied(siteCohorts.Site, cohort, cohort.Treenumber);
+                siteCohorts.RemoveCohort(cohort, null);
+            }
+            else
+            {
+                MortalityLog.Record(siteCohorts, cohort, deadInt, cause);
+                DeadBiomass.TreesDied(siteCohorts.Site, cohort, deadInt);
+                cohort.ChangeTreenumber(-deadInt);
+            }
+        }
+
+        //---------------------------------------------------------------------
+
+        /// <summary>
         /// Kills trees on a site for one succession step.
         /// </summary>
         /// <param name="qmd0Cm">The site's QMD (cm) at the start of the step, before growth.</param>
         /// <param name="years">Length of the step.</param>
-        public static void Apply(SiteCohorts siteCohorts, double qmd0Cm, int years)
+        /// <param name="startDiameters">From StartDiameters, before growth; null without seedling mortality.</param>
+        public static void Apply(SiteCohorts siteCohorts, double qmd0Cm, int years, Dictionary<Cohort, float> startDiameters = null)
         {
             if (!Enabled || years <= 0)
                 return;
             Cohort.SetSiteAccessFunctions(siteCohorts);
+            if (SeedlingMortality && startDiameters != null)
+                ApplySeedlingMortality(siteCohorts, startDiameters, years);
             List<Cohort> cohorts = new List<Cohort>();
             foreach (Cohort cohort in siteCohorts.AllCohorts)
-                if (Counts(cohort))
+                if (Counts(cohort) && !(SeedlingMortality && cohort.Diameter < SeedlingMaxDbhCm))
                     cohorts.Add(cohort);
             if (cohorts.Count == 0)
                 return;
@@ -163,7 +246,7 @@ namespace Landis.Library.DensityCohorts
             {
                 AllocateDensityMortality(cohorts, tpa, dIn, t - tn10, deadTpa);
             }
-            else
+            if (!densityPath || BackgroundInDenseStands)
             {
                 for (int i = 0; i < n; i++)
                 {
@@ -171,33 +254,14 @@ namespace Landis.Library.DensityCohorts
                     if (c == null)
                         continue;
                     double rate = 1.0 / (1.0 + Math.Exp(c.B0 + c.B1 * dIn[i]));
-                    deadTpa[i] = tpa[i] * (1.0 - Math.Pow(1.0 - Math.Min(rate, 1.0), years));
+                    double background = tpa[i] * (1.0 - Math.Pow(1.0 - Math.Min(rate, 1.0),
+                                                                  years * DroughtMortality.MeanMultiplier(cohorts[i].Species, siteCohorts.Ecoregion)));
+                    deadTpa[i] = Math.Max(deadTpa[i], background);
                 }
             }
 
-            //  Kill whole trees; fractions are kept with probability equal to the fraction
             for (int i = 0; i < n; i++)
-            {
-                double dead = deadTpa[i] * cellAcres;
-                int deadInt = (int)Math.Floor(dead);
-                if (random.NextDouble() < dead - deadInt)
-                    deadInt++;
-                Cohort cohort = cohorts[i];
-                if (deadInt <= 0)
-                    continue;
-                if (deadInt >= cohort.Treenumber)
-                {
-                    MortalityLog.Record(siteCohorts, cohort, cohort.Treenumber, "FvsMortality");
-                    DeadBiomass.TreesDied(siteCohorts.Site, cohort, cohort.Treenumber);
-                    siteCohorts.RemoveCohort(cohort, null);
-                }
-                else
-                {
-                    MortalityLog.Record(siteCohorts, cohort, deadInt, "FvsMortality");
-                    DeadBiomass.TreesDied(siteCohorts.Site, cohort, deadInt);
-                    cohort.ChangeTreenumber(-deadInt);
-                }
-            }
+                Kill(siteCohorts, cohorts[i], deadTpa[i] * cellAcres, "FvsMortality");
         }
 
         //---------------------------------------------------------------------
