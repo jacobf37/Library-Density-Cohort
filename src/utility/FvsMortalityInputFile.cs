@@ -26,6 +26,15 @@ namespace Landis.Library.DensityCohorts
     /// &lt;&lt; Species  Effect  Baseline
     /// AbieConc     0.5     0.1
     /// </code>
+    /// Optional extra mortality of small trees (see FvsMortality), after the species rows and before any
+    /// DroughtCoefficients:
+    /// <code>
+    /// SmallTreeScale            0.7     &lt;&lt; inches: how fast it fades with DBH
+    /// SmallTreeDensityExponent  1.5     &lt;&lt; power of site RD
+    /// SmallTreeCoefficients             &lt;&lt; species not listed have none
+    /// &lt;&lt; Species  Rate
+    /// AbieBals     0.06
+    /// </code>
     /// Background annual rate = 1 / (1 + exp(B0 + B1 * DBH_inches)). VarAdj is FVS's species
     /// weight in density-related mortality. SeedlingRate (optional, for all species or none) is the
     /// annual mortality rate, 0 to 1, of trees below 1 inch DBH. Every species must be listed. Text after "&gt;&gt;" is a comment.
@@ -50,6 +59,9 @@ namespace Landis.Library.DensityCohorts
             int droughtLag = 0;
             double droughtMin = double.NaN, droughtMax = double.NaN;
             DroughtMortalityCoefficients[] droughtCoefficients = new DroughtMortalityCoefficients[core.Species.Count];
+            bool inSmallTreeTable = false;
+            double smallTreeScale = double.NaN, smallTreeExponent = double.NaN;
+            bool[] smallTreeListed = new bool[core.Species.Count];
             foreach (string raw in File.ReadLines(path))
             {
                 lineNumber++;
@@ -106,6 +118,35 @@ namespace Landis.Library.DensityCohorts
                         throw Error(path, lineNumber, "Not a valid drought setting: " + line);
                     continue;
                 }
+                if (t[0].StartsWith("SmallTree", StringComparison.OrdinalIgnoreCase))
+                {
+                    string key = t[0].ToLowerInvariant();
+                    if (key == "smalltreecoefficients" && t.Length == 1)
+                        inSmallTreeTable = true;
+                    else if (key == "smalltreescale" && t.Length == 2)
+                        smallTreeScale = Number(path, lineNumber, t[1]);
+                    else if (key == "smalltreedensityexponent" && t.Length == 2)
+                        smallTreeExponent = Number(path, lineNumber, t[1]);
+                    else
+                        throw Error(path, lineNumber, "Not a valid small-tree setting: " + line);
+                    continue;
+                }
+                if (inSmallTreeTable)
+                {
+                    ISpecies smallTreeSpecies = core.Species[t[0]];
+                    if (t.Length != 2 || smallTreeSpecies == null)
+                        throw Error(path, lineNumber, "Expected: Species Rate");
+                    if (coefficients[smallTreeSpecies.Index] == null)
+                        throw Error(path, lineNumber, "SmallTreeCoefficients must come after the species rows");
+                    if (smallTreeListed[smallTreeSpecies.Index])
+                        throw Error(path, lineNumber, t[0] + " is listed more than once in SmallTreeCoefficients");
+                    double smallTreeRate = Number(path, lineNumber, t[1]);
+                    if (smallTreeRate < 0)
+                        throw Error(path, lineNumber, "Rate must be >= 0");
+                    smallTreeListed[smallTreeSpecies.Index] = true;
+                    coefficients[smallTreeSpecies.Index].SmallTreeRate = smallTreeRate;
+                    continue;
+                }
                 if (t.Length != 4 && t.Length != 5)
                     throw Error(path, lineNumber, "Expected: Species B0 B1 VarAdj [SeedlingRate]");
                 if (columns == 0)
@@ -138,6 +179,13 @@ namespace Landis.Library.DensityCohorts
             FvsMortality.BackgroundInDenseStands = backgroundInDenseStands;
             if (backgroundInDenseStands)
                 core.UI.WriteLine("   Background mortality also applies above GSO3.");
+            if (inSmallTreeTable)
+            {
+                if (!(smallTreeScale > 0) || !(smallTreeExponent >= 0) || !backgroundInDenseStands)
+                    throw Error(path, 0, "SmallTreeCoefficients needs SmallTreeScale (above 0), SmallTreeDensityExponent (0 or more) and BackgroundInDenseStands yes");
+                FvsMortality.SetSmallTreeMortality(smallTreeScale, smallTreeExponent);
+                core.UI.WriteLine("   Small trees: extra mortality rising with site RD.");
+            }
             DroughtMortality.Disable();
             if (drought)
             {
