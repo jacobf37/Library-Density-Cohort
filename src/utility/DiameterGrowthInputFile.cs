@@ -26,6 +26,10 @@ namespace Landis.Library.DensityCohorts
     /// &lt;&lt; Species  Intercept LnDbh DbhSq BalLnDbh Bal LnBA BA RD RelDbh LnSI Elev ElevSq Slope SlopeSq SlopeSinAsp SlopeCosAsp BarkB0 BarkB1 MinDia Multiplier
     /// ClimateCoefficients               &lt;&lt; optional: turns on the climate multiplier (see ClimateGrowth)
     /// &lt;&lt; Species  CMD  LnPPT  TAVE
+    /// SmallTreeBAOffset      5          &lt;&lt; optional, with SmallTreeCoefficients: m2/ha (default 5)
+    /// SmallTreeMinimumBA     2.5        &lt;&lt; optional: m2/ha below which small trees grow no faster (default 0)
+    /// SmallTreeCoefficients             &lt;&lt; optional: growth below MinDia depends on basal area (see DiameterGrowth.SmallTreeMultiplier)
+    /// &lt;&lt; Species  Exponent  ReferenceBA
     /// </code>
     /// Species left out of the SpeciesCoefficients table keep the age-diameter table. Species left out of
     /// the ClimateCoefficients table have no climate effect. Parameters may come before or between the tables.
@@ -57,6 +61,9 @@ namespace Landis.Library.DensityCohorts
         public int ClimateWindowYears;
         public double ClimateMultiplierMin = 0.2;
         public double ClimateMultiplierMax = 3.0;
+        public bool HasSmallTrees;                           // true with a SmallTreeCoefficients table
+        public double SmallTreeBAOffset = 5.0;
+        public double SmallTreeMinimumBA = 0.0;
 
         //---------------------------------------------------------------------
         /// <summary>
@@ -108,6 +115,10 @@ namespace Landis.Library.DensityCohorts
             if (input.DensityTaperStartRD >= 0)
                 core.UI.WriteLine("   Diameter growth density taper: 1 at RD {0}, {1} at GSO4.",
                                   input.DensityTaperStartRD, input.DensityTaperMinimum);
+            DiameterGrowth.SetSmallTreeGrowth(input.SmallTreeBAOffset, input.SmallTreeMinimumBA);
+            if (input.HasSmallTrees)
+                core.UI.WriteLine("   Diameter growth of small trees depends on basal area: offset {0}, constant below {1} m2/ha.",
+                                  input.SmallTreeBAOffset, input.SmallTreeMinimumBA);
             if (input.ClimateSpecies != null)
             {
                 ClimateGrowth.Initialize(input.ClimateSpecies, input.ClimateReferenceFirstYear, input.ClimateReferenceLastYear,
@@ -133,6 +144,8 @@ namespace Landis.Library.DensityCohorts
             bool sawLandisData = false;
             bool inSpeciesTable = false;
             bool inClimateTable = false;
+            bool inSmallTable = false;
+            var smallTrees = new double[speciesDataset.Count][];
             string[] lines = File.ReadAllLines(path);
 
             for (int i = 0; i < lines.Length; i++)
@@ -155,6 +168,7 @@ namespace Landis.Library.DensityCohorts
                 {
                     inSpeciesTable = true;
                     inClimateTable = false;
+                    inSmallTable = false;
                     continue;
                 }
 
@@ -164,6 +178,18 @@ namespace Landis.Library.DensityCohorts
                         throw Error(path, lineNumber, "ClimateCoefficients is given more than once");
                     input.ClimateSpecies = new ClimateGrowthCoefficients[speciesDataset.Count];
                     inClimateTable = true;
+                    inSpeciesTable = false;
+                    inSmallTable = false;
+                    continue;
+                }
+
+                if (Is(key, "SmallTreeCoefficients"))
+                {
+                    if (input.HasSmallTrees)
+                        throw Error(path, lineNumber, "SmallTreeCoefficients is given more than once");
+                    input.HasSmallTrees = true;
+                    inSmallTable = true;
+                    inClimateTable = false;
                     inSpeciesTable = false;
                     continue;
                 }
@@ -179,6 +205,25 @@ namespace Landis.Library.DensityCohorts
                 }
 
                 bool isParameter = IsParameterName(key);
+
+                if (inSmallTable && !isParameter)
+                {
+                    ISpecies species = speciesDataset[key];
+                    if (species == null)
+                        throw Error(path, lineNumber, "Unknown species: " + key);
+                    if (smallTrees[species.Index] != null)
+                        throw Error(path, lineNumber, "Species listed more than once in SmallTreeCoefficients: " + key);
+                    if (tokens.Count != 3)
+                        throw Error(path, lineNumber, "Expected 2 values after the species name (Exponent ReferenceBA)");
+                    double exponent = ParseDouble(tokens[1], "Exponent", path, lineNumber);
+                    double reference = ParseDouble(tokens[2], "ReferenceBA", path, lineNumber);
+                    if (exponent > 0)
+                        throw Error(path, lineNumber, "Exponent must be 0 or negative for " + key);
+                    if (reference < 0)
+                        throw Error(path, lineNumber, "ReferenceBA must be >= 0 for " + key);
+                    smallTrees[species.Index] = new[] { exponent, reference };
+                    continue;
+                }
 
                 if (inClimateTable && !isParameter)
                 {
@@ -247,6 +292,8 @@ namespace Landis.Library.DensityCohorts
                 else if (Is(key, "ClimateWindowYears")) input.ClimateWindowYears = ParseInt(value, key, path, lineNumber);
                 else if (Is(key, "ClimateMultiplierMin")) input.ClimateMultiplierMin = ParseDouble(value, key, path, lineNumber);
                 else if (Is(key, "ClimateMultiplierMax")) input.ClimateMultiplierMax = ParseDouble(value, key, path, lineNumber);
+                else if (Is(key, "SmallTreeBAOffset")) input.SmallTreeBAOffset = ParseDouble(value, key, path, lineNumber);
+                else if (Is(key, "SmallTreeMinimumBA")) input.SmallTreeMinimumBA = ParseDouble(value, key, path, lineNumber);
                 else throw Error(path, lineNumber, "Unknown parameter: " + key);
             }
 
@@ -260,6 +307,18 @@ namespace Landis.Library.DensityCohorts
                 throw Error(path, 0, "Missing required parameter SiteIndexMap");
             if (input.DensityTaperStartRD >= 0 && (input.DensityTaperMinimum < 0 || input.DensityTaperMinimum > 1))
                 throw Error(path, 0, "DensityTaperMinimum must be between 0 and 1");
+            if (input.SmallTreeBAOffset <= 0 || input.SmallTreeMinimumBA < 0)
+                throw Error(path, 0, "SmallTreeBAOffset must be > 0 and SmallTreeMinimumBA >= 0");
+            for (int i = 0; i < smallTrees.Length; i++)
+            {
+                if (smallTrees[i] == null)
+                    continue;
+                if (input.Species[i] == null)
+                    throw Error(path, 0, string.Format("{0} has small-tree coefficients but no SpeciesCoefficients row",
+                                                       speciesDataset[i].Name));
+                input.Species[i].SmallTreeExponent = smallTrees[i][0];
+                input.Species[i].SmallTreeReferenceBA = smallTrees[i][1];
+            }
             if ((input.SlopeMap == null) != (input.AspectMap == null))
                 throw Error(path, 0, "SlopeMap and AspectMap must be given together");
             if (input.ClimateSpecies != null)
@@ -322,7 +381,7 @@ namespace Landis.Library.DensityCohorts
 
         //---------------------------------------------------------------------
         // Splits on whitespace, keeps "quoted strings" together, and drops ">>" or "<<" comments.
-        private static List<string> Tokenize(string line)
+        internal static List<string> Tokenize(string line)
         {
             foreach (string marker in new[] { ">>", "<<" })
             {
@@ -356,7 +415,8 @@ namespace Landis.Library.DensityCohorts
         private static readonly string[] ParameterNames =
         {
             "GrowthPeriod", "ElevationMap", "SiteIndexMap", "SlopeMap", "AspectMap", "DensityTaperStartRD",
-            "DensityTaperMinimum", "ClimateWindowYears", "ClimateMultiplierMin", "ClimateMultiplierMax"
+            "DensityTaperMinimum", "ClimateWindowYears", "ClimateMultiplierMin", "ClimateMultiplierMax",
+            "SmallTreeBAOffset", "SmallTreeMinimumBA"
         };
 
         private static bool IsParameterName(string token)
