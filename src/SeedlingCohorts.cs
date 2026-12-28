@@ -406,6 +406,16 @@ namespace Landis.Library.DensityCohorts
             Seedlings.Add(stage, species.Index, number);
         }
 
+        /// <summary>
+        /// Kills all of a species' seedlings on the site, every stage (e.g. herbicide). They count
+        /// as killed by disturbance in the seedling log.
+        /// </summary>
+        public void KillSeedlings(ISpecies species)
+        {
+            if (Seedlings != null)
+                SeedlingCohorts.Disturb(Seedlings, Ecoregion, species.Index, 1.0);
+        }
+
         /// <summary>Basal area of the site's cohorts, m2/ha.</summary>
         private double BasalAreaPerHa()
         {
